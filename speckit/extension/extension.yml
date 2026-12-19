@@ -1,0 +1,42 @@
+schema_version: "1.0"
+extension:
+  id: "sdlc"
+  name: "SDLC gates for Spec Kit"
+  version: "0.3.0"
+  description: "UX, threat model, review, test and deploy steps around Spec Kit, and a gate that every acceptance criterion has a Playwright test."
+requires:
+  speckit_version: ">=1.5.0"
+provides:
+  commands:
+    - name: "speckit.sdlc.ux-design"
+      file: "ux-design.md"
+      description: "Design the screens for the current feature"
+    - name: "speckit.sdlc.ux-review"
+      file: "ux-review.md"
+      description: "Review the built screens against the UX design"
+    - name: "speckit.sdlc.threats"
+      file: "threats.md"
+      description: "Threat model the plan"
+    - name: "speckit.sdlc.review"
+      file: "review.md"
+      description: "Review the diff against the spec and its Playwright tests"
+    - name: "speckit.sdlc.test"
+      file: "test.md"
+      description: "Run the Playwright suite and write the test report"
+    - name: "speckit.sdlc.deploy"
+      file: "deploy.md"
+      description: "Prepare the deployment with rollout and rollback"
+    - name: "speckit.sdlc.ac-gate"
+      file: "ac-gate.md"
+      description: "Check every acceptance criterion has a test, and stop if not"
+hooks:
+  after_tasks:
+    command: "speckit.sdlc.ac-gate"
+    optional: false
+    description: "Every AC is named in a test task"
+    prompt: "Run the AC gate with --phase tasks"
+  after_implement:
+    command: "speckit.sdlc.ac-gate"
+    optional: false
+    description: "Every AC has a Playwright test"
+    prompt: "Run the AC gate with --phase tests"

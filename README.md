@@ -1,0 +1,64 @@
+# SDLC additions for Spec Kit, with Playwright
+
+[Spec Kit](https://github.com/github/spec-kit) already provides the spec-driven flow (constitution, specify, clarify, plan, tasks, analyze, implement) and bug-fix and assess workflows. This repo adds only what it lacks: UX, threat model, review, test, deploy, and a hard check that every acceptance criterion has a Playwright test.
+
+```
+speckit/extension/   commands + 3 scripts (installs as extension "sdlc")
+speckit/preset/      Playwright rules appended to Spec Kit's own plan, tasks, implement, bug-fix and spec template
+speckit/overlays/    speckit.yml  bugfix.yml: extra steps layered onto Spec Kit's own workflows
+tests/               npm test
+```
+
+We ship no workflow of our own. Spec Kit's first-party `speckit` (specify, plan, tasks, implement, with gates) and `bugfix` workflows run as they are, and our overlays insert steps into them. `specify workflow overlay` is Spec Kit's own mechanism for this.
+
+## Install into your app
+
+Needs Node 20, git, Spec Kit (`uv tool install specify-cli`), Python 3 with PyYAML (`python3 -m pip install --user pyyaml`; Spec Kit's scripts need it to apply our preset) and, for `specify workflow run`, the `claude` CLI.
+
+```
+./install.sh <app-folder> [npm-package ...]
+./install.sh ~/work/todo vite typescript
+```
+
+The script checks those tools, then sets up the folder: `git init`, `specify init`, Spec Kit's `bugfix` workflow and `bug` extension, our extension, preset and both overlays, a `.claude/settings.json` allowlist (only if the app has none), Playwright with your npm packages, and the Chromium browser. Rerun it after pulling framework updates: our extension, preset and overlays are removed and re-added each time. Open the folder in Claude Code once and accept the trust prompt, because project settings apply only to a trusted folder. The agent cannot install npm packages on its own under some organization policies, which is why the script does it.
+
+## Run
+
+```
+specify workflow run speckit -i spec="Add due dates to todos"
+specify workflow run bugfix  -i report="Login times out" -i slug=login-timeout
+specify workflow resume <run-id>     # at a human gate
+```
+
+Run `/speckit-constitution` once per project before the first run. The overlay does not include it.
+
+What `speckit` runs once overlaid: specify, clarify, spec gate, plan, UX design, threats, plan gate, tasks, AC check, analyze, implement, AC check, review, UX review, test, deploy gate, deploy. `bugfix` gets review and test added after Spec Kit's own bug test. UX steps write `No screens` and pass when the feature has no UI.
+
+## What is Spec Kit's and what is ours
+
+| Step | Owner |
+|---|---|
+| constitution, specify, clarify, plan, tasks, analyze, implement, bug assess/fix/test | Spec Kit |
+| AC IDs, test task before each build task, Playwright rules, regression-test-first | our preset (appended to Spec Kit's own commands) |
+| ux-design, ux-review, threats, review, test, deploy | our extension |
+| stop if an AC has no test, or a review/test verdict is not APPROVE/PASS | our scripts, run as workflow `shell` steps |
+| human approval | Spec Kit `gate` steps; the deploy gate is ours |
+
+## Playwright rules
+
+AC IDs are `AC-<NNN>-<story>-<n>` and every Playwright test title starts with one. A test task comes before each build task. Fake users and a stubbed sign-in. No fixed waits. A flaky test is a failure. Screenshots at 390px and 1280px. At most 3 fix rounds. `UNVERIFIED` if the app cannot run. `reuseExistingServer: false`.
+
+## Dropped in 0.3.0
+
+The JSON-role compiler, per-tool packages and zips, Copilot packaging, hooks and permission merging, MCP connectors, evals and contracts, CI and issue triggers, stacks and bundles, the lockfile check, our own greenfield, feature and bugfix workflow files (replaced by overlays on Spec Kit's), the brownfield and release workflows, the checklist and converge steps, and the `screens` input (UX steps now decide for themselves). Roles are now plain instructions inside the extension commands, so per-role tool allowlists are no longer enforced.
+
+## Unverified
+
+- Real model run: one small todo app (Vite, TypeScript) went through specify, clarify, plan, UX design, threats, tasks, analyze, implement, code review, UX review and test with a real Claude, with the hard-stop checks passing or failing as designed. The steps were driven one at a time from a script, not by `specify workflow run` end to end, and the deploy gate and deploy step have never run. One app, one model, one machine (macOS).
+- Tests (`npm test`) run the composed workflow against Spec Kit's real engine with a stub `claude`, which proves step order, hard stops and gates only.
+- `install.sh` has been tried on macOS only.
+- Install of the extension, preset and overlays, and the appended text in Spec Kit's skills, is tested against a real Spec Kit 1.5.1.
+- Spec Kit's community `pipeline` workflow (adds analyze and converge) is discovery-only and cannot be installed by id; not used.
+- Spec Kit with Copilot.
+- Whether extension command frontmatter can restrict tools.
+- The shape of `.specify/feature.json` comes from Spec Kit's scripts, not from a live run.

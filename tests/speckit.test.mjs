@@ -1,0 +1,109 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync, cpSync } from 'node:fs';
+import { tmpdir, homedir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const EXT = join(ROOT, 'speckit/extension');
+const PRE = join(ROOT, 'speckit/preset');
+const OV = join(ROOT, 'speckit/overlays');
+const read = (p) => readFileSync(p, 'utf8');
+const refs = (yml, key) => [...yml.matchAll(new RegExp(`^\\s*(?:- )?${key}:\\s*"?([^"\\n]+)"?`, 'gm'))].map((m) => m[1].trim());
+
+test('every file named in extension.yml and preset.yml exists', () => {
+  for (const f of refs(read(join(EXT, 'extension.yml')), 'file')) assert.ok(existsSync(join(EXT, f)), `extension: ${f}`);
+  for (const f of refs(read(join(PRE, 'preset.yml')), 'file')) assert.ok(existsSync(join(PRE, f)), `preset: ${f}`);
+});
+test('extension commands are named speckit.sdlc.<cmd>', () => {
+  const names = refs(read(join(EXT, 'extension.yml')), 'name').filter((n) => n.startsWith('speckit.'));
+  assert.ok(names.length > 0);
+  for (const n of names) assert.match(n, /^speckit\.sdlc\.[a-z-]+$/);
+});
+test('overlays extend Spec Kit workflows, only anchor on real Spec Kit step ids, and shell steps call our scripts', () => {
+  const base = { speckit: ['specify', 'review-spec', 'plan', 'review-plan', 'tasks', 'implement'], bugfix: ['assess', 'review-assessment', 'fix', 'test'] };
+  const own = refs(read(join(EXT, 'extension.yml')), 'name').filter((n) => n.startsWith('speckit.sdlc.'));
+  const core = ['constitution', 'specify', 'clarify', 'plan', 'checklist', 'tasks', 'analyze', 'implement', 'converge'].map((c) => `speckit.${c}`);
+  for (const f of readdirSync(OV)) {
+    const y = read(join(OV, f)); const ext = refs(y, 'extends')[0];
+    assert.ok(base[ext], `${f}: extends ${ext}`);
+    for (const a of refs(y, 'insert_after')) assert.ok(base[ext].includes(a), `${f}: anchor ${a} is not a Spec Kit step`);
+    for (const c of refs(y, 'command')) assert.ok([...own, ...core].includes(c), `${f}: unknown command ${c}`);
+    for (const r of refs(y, 'run')) assert.match(r, /^node \.specify\/extensions\/sdlc\/(analyze-ac|verdict)\.mjs /, `${f}: ${r}`);
+  }
+});
+test('no wildcard tool lists and no dependencies', () => {
+  assert.doesNotMatch(read(join(EXT, 'extension.yml')), /tools:.*\*/);
+  const pkg = JSON.parse(read(join(ROOT, 'package.json')));
+  assert.equal(Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).length, 0);
+});
+
+// Real Spec Kit. Skips when `specify` is not installed.
+const SPECIFY = [process.env.SPECIFY_BIN, join(homedir(), '.local/bin/specify'), 'specify'].filter(Boolean)
+  .find((b) => spawnSync(b, ['version'], { encoding: 'utf8' }).status === 0);
+
+function installed() {
+  const d = mkdtempSync(join(tmpdir(), 'sk-'));
+  const sh = (args, env) => { const r = spawnSync(SPECIFY, args, { cwd: d, encoding: 'utf8', env: { ...process.env, ...env } }); return r; };
+  const ok = (args) => { const r = sh(args); assert.equal(r.status, 0, `specify ${args.join(' ')}\n${r.stdout}${r.stderr}`); return r.stdout; };
+  ok(['init', '--here', '--integration', 'claude', '--non-interactive', '--force', '--ignore-agent-tools']);
+  ok(['workflow', 'add', 'bugfix']);
+  ok(['extension', 'add', 'bug']);
+  ok(['extension', 'add', '--dev', EXT]);
+  ok(['preset', 'add', '--dev', PRE]);
+  for (const f of readdirSync(OV)) ok(['workflow', 'overlay', 'add', join(OV, f)]);
+  return { d, sh, ok };
+}
+
+test('real Spec Kit installs the extension, preset and overlays and puts our rules in its own skills', { skip: !SPECIFY && 'specify not installed' }, () => {
+  const { d, ok } = installed();
+  const skill = (n) => read(join(d, '.claude/skills', n, 'SKILL.md'));
+  assert.match(skill('speckit-tasks'), /test task BEFORE/);
+  assert.match(skill('speckit-implement'), /reuseExistingServer: false/);
+  assert.match(skill('speckit-plan'), /Test layout/);
+  assert.match(skill('speckit-bug-fix'), /regression test/i);
+  assert.ok(existsSync(join(d, '.claude/skills/speckit-sdlc-review/SKILL.md')));
+  for (const s of ['analyze-ac.mjs', 'verdict.mjs', 'feature.mjs']) assert.ok(existsSync(join(d, '.specify/extensions/sdlc', s)), s);
+  const hooks = read(join(d, '.specify/extensions.yml'));
+  assert.match(hooks, /after_tasks/); assert.match(hooks, /speckit\.sdlc\.ac-gate/);
+  const info = ok(['workflow', 'info', 'speckit']);
+  assert.match(info, /sdlc-ac-gate-tasks/); assert.match(info, /sdlc-deploy/);
+  assert.match(ok(['workflow', 'info', 'bugfix']), /sdlc-test-verdict/);
+});
+
+// A stub `claude` writes passing artifacts, so this proves the composed workflow's order and hard stops
+// without a model. It does not prove what a real model would write.
+function stub(good) {
+  const bin = mkdtempSync(join(tmpdir(), 'bin-'));
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh
+F=specs/001-todo; mkdir -p $F .specify tests
+case "$*" in
+ *speckit-specify*) echo '{"feature_directory":"specs/001-todo"}' > .specify/feature.json; printf -- '- AC-001-1-1 A user can add a todo\\n' > $F/spec.md;;
+ *speckit-tasks*) printf -- '- [ ] T1 Playwright test AC-001-1-1\\n' > $F/tasks.md;;
+ *speckit-implement*) ${good ? `printf "test('AC-001-1-1 adds', ()=>{});\\n" > tests/a.spec.ts` : 'true'};;
+ *sdlc-ux-review*) printf '## UX review\\nVerdict: APPROVE (no screens)\\n' >> $F/reviews.md;;
+ *sdlc-review*) printf '## Code review\\nVerdict: APPROVE\\n' >> $F/reviews.md;;
+ *sdlc-test*) printf 'Verdict: PASS\\n' > $F/test-report.md;;
+esac
+echo '{"result":"ok"}'
+`, { mode: 0o755 });
+  return bin;
+}
+const RUN = ['workflow', 'run', 'speckit', '-i', 'spec=todo', '-i', 'integration=claude', '-i', 'speckit_review_spec_verdict=approve', '-i', 'speckit_review_plan_verdict=approve'];
+
+test('composed speckit workflow runs every step in order and pauses at the deploy gate (stub claude)', { skip: !SPECIFY && 'specify not installed' }, () => {
+  const { sh } = installed();
+  const r = sh(RUN, { PATH: `${stub(true)}:${process.env.PATH}` });
+  const steps = [...r.stdout.matchAll(/\[([a-z-]+)\]/g)].map((m) => m[1]);
+  assert.deepEqual(steps, ['specify', 'sdlc-clarify', 'review-spec', 'plan', 'sdlc-ux-design', 'sdlc-threats', 'review-plan', 'tasks', 'sdlc-ac-gate-tasks', 'sdlc-analyze', 'implement', 'sdlc-ac-gate-tests', 'sdlc-review', 'sdlc-review-verdict', 'sdlc-ux-review', 'sdlc-ux-verdict', 'sdlc-test', 'sdlc-test-verdict', 'sdlc-approve-deploy']);
+  assert.match(r.stdout, /Status: paused/);
+});
+test('composed speckit workflow stops when an acceptance criterion has no Playwright test (stub claude)', { skip: !SPECIFY && 'specify not installed' }, () => {
+  const { sh } = installed();
+  const r = sh(RUN, { PATH: `${stub(false)}:${process.env.PATH}` });
+  assert.match(r.stdout, /Status: failed/);
+  assert.match(r.stdout, /sdlc-ac-gate-tests/);
+  assert.doesNotMatch(r.stdout, /\[sdlc-review\]/);
+});

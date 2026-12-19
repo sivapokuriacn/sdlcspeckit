@@ -1,0 +1,27 @@
+id: sdlc-bugfix
+extends: bugfix
+edits:
+  - insert_after: test
+    step:
+      id: sdlc-review
+      command: speckit.sdlc.review
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "the fix for the reported bug"
+  - insert_after: test
+    step:
+      id: sdlc-review-verdict
+      type: shell
+      run: "node .specify/extensions/sdlc/verdict.mjs --kind code-review"
+  - insert_after: test
+    step:
+      id: sdlc-test
+      command: speckit.sdlc.test
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "the full suite after the fix"
+  - insert_after: test
+    step:
+      id: sdlc-test-verdict
+      type: shell
+      run: "node .specify/extensions/sdlc/verdict.mjs --kind test-report"

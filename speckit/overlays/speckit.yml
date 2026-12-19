@@ -1,0 +1,93 @@
+id: sdlc-speckit
+extends: speckit
+edits:
+  - insert_after: specify
+    step:
+      id: sdlc-clarify
+      command: speckit.clarify
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "{{ inputs.spec }}"
+  - insert_after: plan
+    step:
+      id: sdlc-ux-design
+      command: speckit.sdlc.ux-design
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "{{ inputs.spec }}"
+  - insert_after: plan
+    step:
+      id: sdlc-threats
+      command: speckit.sdlc.threats
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "{{ inputs.spec }}"
+  - insert_after: tasks
+    step:
+      id: sdlc-ac-gate-tasks
+      type: shell
+      run: "node .specify/extensions/sdlc/analyze-ac.mjs --phase tasks"
+  - insert_after: tasks
+    step:
+      id: sdlc-analyze
+      command: speckit.analyze
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "{{ inputs.spec }}"
+  - insert_after: implement
+    step:
+      id: sdlc-ac-gate-tests
+      type: shell
+      run: "node .specify/extensions/sdlc/analyze-ac.mjs --phase tests"
+  - insert_after: implement
+    step:
+      id: sdlc-review
+      command: speckit.sdlc.review
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "{{ inputs.spec }}"
+  - insert_after: implement
+    step:
+      id: sdlc-review-verdict
+      type: shell
+      run: "node .specify/extensions/sdlc/verdict.mjs --kind code-review"
+  - insert_after: implement
+    step:
+      id: sdlc-ux-review
+      command: speckit.sdlc.ux-review
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "{{ inputs.spec }}"
+  - insert_after: implement
+    step:
+      id: sdlc-ux-verdict
+      type: shell
+      run: "node .specify/extensions/sdlc/verdict.mjs --kind ux-review"
+  - insert_after: implement
+    step:
+      id: sdlc-test
+      command: speckit.sdlc.test
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "the full suite for: {{ inputs.spec }}"
+  - insert_after: implement
+    step:
+      id: sdlc-test-verdict
+      type: shell
+      run: "node .specify/extensions/sdlc/verdict.mjs --kind test-report"
+  - insert_after: implement
+    step:
+      id: sdlc-approve-deploy
+      type: gate
+      message: "Approve preparing the deployment. Nothing is pushed, merged or published without a further yes."
+      options:
+        - approve
+        - reject
+      on_reject: abort
+  - insert_after: implement
+    step:
+      id: sdlc-deploy
+      command: speckit.sdlc.deploy
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "{{ inputs.spec }}"
