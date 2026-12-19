@@ -13,14 +13,17 @@ We ship no workflow of our own. Spec Kit's first-party `speckit` (specify, plan,
 
 ## Install into your app
 
-Needs Node 20, git, Spec Kit (`uv tool install specify-cli`), Python 3 with PyYAML (`python3 -m pip install --user pyyaml`; Spec Kit's scripts need it to apply our preset) and, for `specify workflow run`, the `claude` CLI.
+One script does the setup. It needs Node 20+, git and Claude Code, and reports any that are missing; add `--install-prereqs` to have it install them (macOS and Linux only; it prints each command first, and you still sign in to Claude Code yourself):
 
 ```
-./install.sh <app-folder> [npm-package ...]
+git clone https://github.com/sivapokuriacn/sdlcspeckit.git
+cd sdlcspeckit
 ./install.sh ~/work/todo vite typescript
+./install.sh ~/work/todo vite typescript --spec "A todo app: add, finish and delete todos"
+./install.sh ~/work/todo --install-prereqs
 ```
 
-The script checks those tools, then sets up the folder: `git init`, `specify init`, Spec Kit's `bugfix` workflow and `bug` extension, our extension, preset and both overlays, a `.claude/settings.json` allowlist (only if the app has none), Playwright with your npm packages, and the Chromium browser. Rerun it after pulling framework updates: our extension, preset and overlays are removed and re-added each time. Open the folder in Claude Code once and accept the trust prompt, because project settings apply only to a trusted folder. The agent cannot install npm packages on its own under some organization policies, which is why the script does it.
+The script installs uv, Spec Kit (pinned to the tested version, `SPECIFY_VERSION` overrides) and PyYAML if they are missing, at user level with no sudo. Then it sets up the folder: `git init`, `specify init`, Spec Kit's `bugfix` workflow and `bug` extension, our extension, preset and both overlays, a `.claude/settings.json` allowlist (only if the app has none), Playwright with your npm packages, and the Chromium browser. With `--spec` it also runs `/speckit-constitution` and `specify workflow run speckit`. That needs the `claude` CLI and a folder you have trusted: run `claude` in the folder once and accept the trust prompt, or the script tells you to. Rerun it after pulling framework updates; our extension, preset and overlays are removed and re-added each time. The agent cannot install npm packages itself under some organization policies, which is why the script does it.
 
 ## Run
 
@@ -56,7 +59,7 @@ The JSON-role compiler, per-tool packages and zips, Copilot packaging, hooks and
 
 - Real model run: one small todo app (Vite, TypeScript) went through specify, clarify, plan, UX design, threats, tasks, analyze, implement, code review, UX review and test with a real Claude, with the hard-stop checks passing or failing as designed. The steps were driven one at a time from a script, not by `specify workflow run` end to end, and the deploy gate and deploy step have never run. One app, one model, one machine (macOS).
 - Tests (`npm test`) run the composed workflow against Spec Kit's real engine with a stub `claude`, which proves step order, hard stops and gates only.
-- `install.sh` has been tried on macOS only.
+- `install.sh` has been tried on macOS only. `--install-prereqs` was checked only for the case where everything is present (it installs nothing) and for its missing-Homebrew message; the actual installs of git, Node and Claude Code (Homebrew, apt, dnf, Anthropic's installer) have not been run. On Linux it does not install Node, because distro packages are often too old. Its installs of uv, Spec Kit and PyYAML (used only when they are missing) and its `--spec` run were not exercised: the machine it was built on already had the tools, and the folder had to be trusted first.
 - Install of the extension, preset and overlays, and the appended text in Spec Kit's skills, is tested against a real Spec Kit 1.5.1.
 - Spec Kit's community `pipeline` workflow (adds analyze and converge) is discovery-only and cannot be installed by id; not used.
 - Spec Kit with Copilot.
