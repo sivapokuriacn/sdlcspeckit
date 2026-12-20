@@ -6,8 +6,9 @@
 #   ./install.sh ~/work/hello-api --install-prereqs --stack java
 #   ./install.sh ~/work/todo --install-prereqs --spec "A todo app: add, finish and delete todos"
 #
-# It asks which technology stack the project uses (a menu, in a terminal) unless it can tell from the project's files,
-# from --stack, or from your earlier answer (saved in .specify/sdlc-stack). Only that stack's tools are checked or installed.
+# In a terminal it always asks which technology stack the project uses (a menu, with a suggestion from the project's files
+# preselected) unless you gave --stack or answered before (saved in .specify/sdlc-stack; --ask-stack asks again).
+# Without a terminal it uses --stack, or sets up only the framework. Only the chosen stack's tools are checked or installed.
 #
 #   1. checks git, Node 20+, Python 3; installs uv, Spec Kit and PyYAML if missing (user-level, no sudo).
 #      With --install-prereqs it also installs missing git, Node and Claude Code (macOS and Linux only; each
@@ -54,9 +55,9 @@ if [ -z "$INSTALL_SH_UPDATED" ] && [ -d "$HERE/.git" ] && command -v git >/dev/n
 fi
 
 APP="${1:?usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,python,dotnet,go] [--spec \"what to build\"] [npm-package ...]}"; shift
-SPEC=""; PKGS=""; PREREQS=0; PW=auto; STACKS=""
+SPEC=""; PKGS=""; PREREQS=0; PW=auto; STACKS=""; EXPLICIT=0; ASK=0
 while [ $# -gt 0 ]; do
-  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; --playwright) PW=yes; STACKS="$STACKS node"; shift ;; --java) STACKS="$STACKS java"; shift ;; --stack) STACKS="$STACKS $(printf %s "${2:?--stack needs a list, for example java,node}" | tr ',' ' ')"; shift 2 ;; --no-playwright) PW=no; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
+  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; --ask-stack) ASK=1; shift ;; --playwright) PW=yes; EXPLICIT=1; STACKS="$STACKS node"; shift ;; --java) EXPLICIT=1; STACKS="$STACKS java"; shift ;; --stack) EXPLICIT=1; STACKS="$STACKS $(printf %s "${2:?--stack needs a list, for example java,node}" | tr ',' ' ')"; shift 2 ;; --no-playwright) PW=no; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
 done
 SPECIFY_VERSION="${SPECIFY_VERSION:-1.5.1}"   # the version this framework was tested with
 say() { printf '\n== %s\n' "$*"; }
@@ -144,35 +145,65 @@ if [ -f package.json ] && ! has node && [ "$PW" != yes ]; then
   fi
 fi
 
-STACK_SRC=""
-if [ -n "$(echo $STACKS)" ]; then STACK_SRC="your options"
-elif [ -f .specify/sdlc-stack ]; then STACKS="$(cat .specify/sdlc-stack)"; STACK_SRC="your earlier answer (.specify/sdlc-stack)"
+STACK_SRC=""; SAVE=0
+if [ "$EXPLICIT" = 1 ]; then STACK_SRC="your options"; SAVE=1
+elif [ -f .specify/sdlc-stack ] && [ "$ASK" != 1 ]; then STACKS="$(cat .specify/sdlc-stack)"; STACK_SRC="your earlier answer (.specify/sdlc-stack; --ask-stack to change it)"
 else
+  # Not chosen yet (or you asked to choose again): look at the project's files for a suggestion, then ask.
+  [ -z "$PKGS" ] || add_stack node
   for f in build.gradle build.gradle.kts settings.gradle settings.gradle.kts pom.xml gradlew mvnw; do [ -e "$f" ] && add_stack java; done
   [ -f package.json ] && add_stack node
   for f in pyproject.toml requirements.txt setup.py Pipfile; do [ -e "$f" ] && add_stack python; done
   ls ./*.csproj ./*.sln >/dev/null 2>&1 && add_stack dotnet
   [ -f go.mod ] && add_stack go
   [ -z "$(echo $STACKS)" ] || STACK_SRC="the project's files"
-fi
-if [ -z "$(echo $STACKS)" ] && [ -t 0 ]; then
-  echo "Which technology stack will this project use? Its tools will be checked, and installed if missing and --install-prereqs is set."
-  echo "  1) Java (Spring Boot, Gradle or Maven)"
-  echo "  2) Node / TypeScript web app (npm, Playwright browser tests)"
-  echo "  3) Python"
-  echo "  4) .NET"
-  echo "  5) Go"
-  echo "  6) Other or not sure (framework only; tools for your stack are up to you)"
-  printf 'Numbers separated by spaces (for example "1 2"), or Enter to skip: '; read -r ans
-  for n in $ans; do case "$n" in 1) add_stack java ;; 2) add_stack node ;; 3) add_stack python ;; 4) add_stack dotnet ;; 5) add_stack go ;; esac; done
-  [ -z "$(echo $STACKS)" ] || STACK_SRC="your answer"
+  if [ -t 0 ]; then
+    n() { has "$1" && printf '*' || printf ' '; }
+    echo "Which technology stack will this project use? Its tools are checked, and installed if missing and --install-prereqs is set."
+    echo "  1) [$(n java)] Java (Spring Boot, Gradle or Maven)"
+    echo "  2) [$(n node)] Node / TypeScript web app (npm, Playwright browser tests)"
+    echo "  3) [$(n python)] Python"
+    echo "  4) [$(n dotnet)] .NET"
+    echo "  5) [$(n go)] Go"
+    echo "  6) Other or not sure (framework only; tools for your stack are up to you)"
+    if [ -n "$(echo $STACKS)" ]; then
+      echo "  [*] = suggested from the project's files. Press Enter to accept it, or type numbers to choose (6 for none)."
+    else
+      echo "  Type numbers separated by spaces (for example \"1 2\"), or 6 for none."
+    fi
+    printf 'Your choice: '; read -r ans
+    if [ -n "$ans" ]; then
+      STACKS=""
+      for k in $ans; do case "$k" in 1) add_stack java ;; 2) add_stack node ;; 3) add_stack python ;; 4) add_stack dotnet ;; 5) add_stack go ;; esac; done
+    fi
+    STACK_SRC="your answer"; SAVE=1
+  fi
 fi
 STACKS="$(echo $STACKS)"
 if [ -n "$STACKS" ]; then
   echo "Stack: $STACKS (from $STACK_SRC)"
-  echo "$STACKS" > .specify/sdlc-stack
+  [ "$SAVE" = 1 ] && echo "$STACKS" > .specify/sdlc-stack
 else
-  echo "No stack chosen: only the framework is set up. To add a stack's tools later, rerun with --stack java,node,python,dotnet,go."
+  echo "No stack chosen: only the framework is set up. To add a stack's tools later, rerun with --stack java,node,python,dotnet,go (or --ask-stack in a terminal)."
+  [ "$SAVE" = 1 ] && : > .specify/sdlc-stack
+fi
+
+# A package.json shaped like `npm init -y` output, with dev dependencies an older install.sh added (for example vite and
+# typescript), in a project whose stack is not Node: ask before removing it, since it could be yours.
+is_generated_package() { python3 - <<'PY'
+import json, sys
+try: d = json.load(open("package.json"))
+except Exception: sys.exit(1)
+ok = (not d.get("dependencies") and d.get("main") == "index.js" and d.get("scripts", {}).get("test", "").startswith('echo "Error: no test specified"'))
+sys.exit(0 if ok else 1)
+PY
+}
+if [ -f package.json ] && ! has node && [ -n "$STACKS" ] && is_generated_package; then
+  echo "This project's stack is not Node, but it has a package.json that looks generated by an older install.sh (npm init -y plus: $(python3 -c 'import json;print(", ".join(json.load(open("package.json")).get("devDependencies",{})))')."
+  if [ -t 0 ]; then
+    printf 'Remove package.json, package-lock.json and node_modules? [y/N] '; read -r ans
+    case "$ans" in y|Y|yes|YES) rm -rf node_modules package-lock.json package.json; echo "Removed." ;; *) echo "Kept." ;; esac
+  else echo "Kept (run in a terminal to be asked, or delete them yourself)."; fi
 fi
 JAVA_PROJECT=0; has java && JAVA_PROJECT=1
 # The JDK and Gradle are the project's build tools, not the framework's, so a failure here warns and carries on:
