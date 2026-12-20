@@ -1,35 +1,37 @@
 #!/bin/sh
 # One script to bring the SDLC framework into a project folder.
 #
-# Usage: ./install.sh <app-folder> [--install-prereqs] [--java] [--playwright | --no-playwright] [--spec "what to build"] [npm-package ...]
-#   ./install.sh ~/work/todo vite typescript
-#   ./install.sh ~/work/todo vite typescript --spec "A todo app: add, finish and delete todos"
-#   ./install.sh ~/work/todo --install-prereqs     (also installs git, Node and Claude Code if missing)
-#   ./install.sh ~/work/hello-api --install-prereqs --java   (a Java project: also installs a JDK and Gradle; no npm, no Playwright)
+# Usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,python,dotnet,go] [--spec "what to build"] [npm-package ...]
+#   ./install.sh ~/work/todo --install-prereqs
+#   ./install.sh ~/work/hello-api --install-prereqs --stack java
+#   ./install.sh ~/work/todo --install-prereqs --spec "A todo app: add, finish and delete todos"
+#
+# It asks which technology stack the project uses (a menu, in a terminal) unless it can tell from the project's files,
+# from --stack, or from your earlier answer (saved in .specify/sdlc-stack). Only that stack's tools are checked or installed.
 #
 #   1. checks git, Node 20+, Python 3; installs uv, Spec Kit and PyYAML if missing (user-level, no sudo).
 #      With --install-prereqs it also installs missing git, Node and Claude Code (macOS and Linux only; each
 #      command is printed before it runs; sudo may ask for your password; you still sign in to Claude Code yourself)
-#   2. creates the folder, runs `git init` and `specify init` if not done yet; for a Java project (--java, or a build.gradle /
-#      pom.xml in the folder) checks for a JDK and Gradle or Maven, and with --install-prereqs installs what is missing (Homebrew, apt or dnf, else a user-level
-#      download from adoptium.net and gradle.org); a failure here only warns, the rest of the setup carries on
+#   2. creates the folder, runs `git init` and `specify init` (no prompts), then settles the stack (see above)
+#      and checks that stack's tools, installing what is missing with --install-prereqs:
+#        Java    JDK 17+ and Gradle or Maven (Homebrew, apt or dnf; else a user-level Temurin 21 and Gradle download)
+#        Node    npm, Playwright and the Chromium browser, plus any npm packages you list
+#        Python  python3 with venv and pip
+#        .NET, Go   checked only; the script tells you where to get them
+#      A failure here only warns; the rest of the setup carries on, and leftovers are listed at the end.
 #   3. adds Spec Kit's bugfix workflow and bug extension
 #   4. installs OUR extension, preset and overlays (a rerun removes and re-adds them, so it updates)
 #   5. merges a permission setup into .claude/settings.json for headless workflow runs: edits inside the project, plus
 #      an explicit command list (node, npm, git, java, gradle, mvn, python3, ...); your existing settings are kept
-#   6. for Node or web-UI projects: adds Playwright, any npm packages you list, and the Chromium browser. A project in
-#      another language (Java, Python, ...) is left alone: the script sets up Node tooling only if the folder already has
-#      a package.json, you list npm packages, or you pass --playwright. Pass --no-playwright to skip Playwright.
-#      Leftover package.json / package-lock.json / node_modules that an older version of this script created in a
-#      non-Node project are removed (only when they match exactly what it generated).
-#      (Node itself is still needed on the machine: the framework's checks are Node scripts.)
-#   7. with --spec: runs /speckit-constitution, then `specify workflow run speckit` (needs the claude CLI and a
-#      folder you have trusted in Claude Code; the script checks and tells you if not)
+#   6. installs the Node tooling if the stack includes Node (--no-playwright skips Playwright). Leftover package.json /
+#      package-lock.json / node_modules that an older version of this script created in a non-Node project are removed,
+#      only when they match exactly what it generated.
 #   7. makes `specify` and `claude` available in new terminals (adds ~/.local/bin to your shell profile if needed), then,
 #      in an interactive terminal, opens Claude Code once so you can sign in and trust the folder
-#   8. with --spec: runs /speckit-constitution, then `specify workflow run speckit`
+#   8. with --spec: runs /speckit-constitution, then `specify workflow run speckit` (needs a trusted folder)
 # It first pulls the latest framework (skip with --no-update), so rerunning it is also how you update a project.
-# Safe to rerun. Without --install-prereqs, missing git, Node or Claude Code are reported, not installed.
+# Safe to rerun. Without --install-prereqs, missing tools are reported, not installed.
+# Node is needed on every machine, even for Java projects: the framework's own checks are Node scripts.
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
@@ -51,10 +53,10 @@ if [ -z "$INSTALL_SH_UPDATED" ] && [ -d "$HERE/.git" ] && command -v git >/dev/n
   esac
 fi
 
-APP="${1:?usage: ./install.sh <app-folder> [--install-prereqs] [--spec \"what to build\"] [npm-package ...]}"; shift
-SPEC=""; PKGS=""; PREREQS=0; PW=auto; JAVA=0
+APP="${1:?usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,python,dotnet,go] [--spec \"what to build\"] [npm-package ...]}"; shift
+SPEC=""; PKGS=""; PREREQS=0; PW=auto; STACKS=""
 while [ $# -gt 0 ]; do
-  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; --playwright) PW=yes; shift ;; --java) JAVA=1; shift ;; --no-playwright) PW=no; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
+  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; --playwright) PW=yes; STACKS="$STACKS node"; shift ;; --java) STACKS="$STACKS java"; shift ;; --stack) STACKS="$STACKS $(printf %s "${2:?--stack needs a list, for example java,node}" | tr ',' ' ')"; shift 2 ;; --no-playwright) PW=no; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
 done
 SPECIFY_VERSION="${SPECIFY_VERSION:-1.5.1}"   # the version this framework was tested with
 say() { printf '\n== %s\n' "$*"; }
@@ -114,8 +116,65 @@ APP="$(pwd -P)"
 [ -d .git ] || git init -q
 [ -d .specify ] || specify init --here --integration claude --force --non-interactive --script sh $AGENT_FLAG
 
-JAVA_PROJECT=$JAVA
-for f in build.gradle build.gradle.kts settings.gradle settings.gradle.kts pom.xml gradlew mvnw; do [ -e "$f" ] && JAVA_PROJECT=1; done
+
+# ---- which technology stack? ----
+has() { case " $STACKS " in *" $1 "*) return 0 ;; esac; return 1; }
+add_stack() { has "$1" || STACKS="$STACKS $1"; }
+[ -z "$PKGS" ] || add_stack node          # listing npm packages means a Node project
+
+# Older versions of this script ran `npm init -y` and installed Playwright in every project, Java ones too. Remove those
+# files only when the folder has another stack's build file, you did not ask for Node, and package.json is exactly what
+# that script generated.
+is_stray_node_files() { python3 - <<'PY'
+import json, sys
+try: d = json.load(open("package.json"))
+except Exception: sys.exit(1)
+ok = (set(d.get("devDependencies", {})) == {"@playwright/test"} and not d.get("dependencies")
+      and d.get("main") == "index.js" and d.get("scripts", {}).get("test", "").startswith('echo "Error: no test specified"'))
+sys.exit(0 if ok else 1)
+PY
+}
+if [ -f package.json ] && ! has node && [ "$PW" != yes ]; then
+  NONNODE=0
+  for f in build.gradle build.gradle.kts pom.xml pyproject.toml requirements.txt go.mod Cargo.toml Gemfile; do [ -e "$f" ] && NONNODE=1; done
+  ls ./*.csproj >/dev/null 2>&1 && NONNODE=1
+  if [ "$NONNODE" = 1 ] && is_stray_node_files; then
+    echo "Removing leftover Node files an older install.sh created in this non-Node project: package.json, package-lock.json, node_modules"
+    rm -rf node_modules package-lock.json package.json
+  fi
+fi
+
+STACK_SRC=""
+if [ -n "$(echo $STACKS)" ]; then STACK_SRC="your options"
+elif [ -f .specify/sdlc-stack ]; then STACKS="$(cat .specify/sdlc-stack)"; STACK_SRC="your earlier answer (.specify/sdlc-stack)"
+else
+  for f in build.gradle build.gradle.kts settings.gradle settings.gradle.kts pom.xml gradlew mvnw; do [ -e "$f" ] && add_stack java; done
+  [ -f package.json ] && add_stack node
+  for f in pyproject.toml requirements.txt setup.py Pipfile; do [ -e "$f" ] && add_stack python; done
+  ls ./*.csproj ./*.sln >/dev/null 2>&1 && add_stack dotnet
+  [ -f go.mod ] && add_stack go
+  [ -z "$(echo $STACKS)" ] || STACK_SRC="the project's files"
+fi
+if [ -z "$(echo $STACKS)" ] && [ -t 0 ]; then
+  echo "Which technology stack will this project use? Its tools will be checked, and installed if missing and --install-prereqs is set."
+  echo "  1) Java (Spring Boot, Gradle or Maven)"
+  echo "  2) Node / TypeScript web app (npm, Playwright browser tests)"
+  echo "  3) Python"
+  echo "  4) .NET"
+  echo "  5) Go"
+  echo "  6) Other or not sure (framework only; tools for your stack are up to you)"
+  printf 'Numbers separated by spaces (for example "1 2"), or Enter to skip: '; read -r ans
+  for n in $ans; do case "$n" in 1) add_stack java ;; 2) add_stack node ;; 3) add_stack python ;; 4) add_stack dotnet ;; 5) add_stack go ;; esac; done
+  [ -z "$(echo $STACKS)" ] || STACK_SRC="your answer"
+fi
+STACKS="$(echo $STACKS)"
+if [ -n "$STACKS" ]; then
+  echo "Stack: $STACKS (from $STACK_SRC)"
+  echo "$STACKS" > .specify/sdlc-stack
+else
+  echo "No stack chosen: only the framework is set up. To add a stack's tools later, rerun with --stack java,node,python,dotnet,go."
+fi
+JAVA_PROJECT=0; has java && JAVA_PROJECT=1
 # The JDK and Gradle are the project's build tools, not the framework's, so a failure here warns and carries on:
 # the rest of the setup does not need them. They are listed again at the end.
 PENDING=""
@@ -168,6 +227,31 @@ if [ "$JAVA_PROJECT" = 1 ]; then
   fi
 fi
 
+if has python; then
+  say "2c. Python toolchain"
+  if python3 -m venv --help >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1; then
+    echo "Python ready: $(python3 --version 2>&1), with venv and pip"
+    python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null || echo "Note: this Python is older than 3.10; some libraries need newer. 'uv python install 3.12' gives you one without sudo."
+  elif [ "$PREREQS" = 1 ] && [ "$OS" = Linux ] && command -v apt-get >/dev/null; then
+    run sudo apt-get install -y python3-venv python3-pip || true
+  elif [ "$PREREQS" = 1 ] && [ "$OS" = Linux ] && command -v dnf >/dev/null; then
+    run sudo dnf install -y python3-pip || true
+  elif [ "$PREREQS" = 1 ] && [ "$OS" = Darwin ] && command -v brew >/dev/null; then
+    run brew install python || true
+  fi
+  python3 -m venv --help >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1 || { echo "python3 still lacks venv or pip."; PENDING="$PENDING\n  - Python with venv and pip: https://www.python.org/downloads/"; }
+fi
+if has dotnet; then
+  say "2d. .NET"
+  if command -v dotnet >/dev/null 2>&1; then echo ".NET found: $(dotnet --version 2>&1 | head -1)"
+  else echo "No .NET SDK found. Install it from https://dotnet.microsoft.com/download (the script does not install it)."; PENDING="$PENDING\n  - .NET SDK: https://dotnet.microsoft.com/download"; fi
+fi
+if has go; then
+  say "2e. Go"
+  if command -v go >/dev/null 2>&1; then echo "Go found: $(go version 2>&1 | head -1)"
+  else echo "No Go found. Install it from https://go.dev/dl/ (the script does not install it)."; PENDING="$PENDING\n  - Go: https://go.dev/dl/"; fi
+fi
+
 say "3. Spec Kit's own bugfix workflow and bug extension"
 [ -d .specify/workflows/bugfix ] || specify workflow add bugfix
 [ -d .specify/extensions/bug ] || specify extension add bug
@@ -206,30 +290,9 @@ json.dump(d, open(p, "w"), indent=2); open(p, "a").write("\n")
 print("Updated .claude/settings.json: defaultMode %s, %d command rules added (existing rules kept)" % (perm["defaultMode"], len(added)))
 PY
 
-say "6. Playwright and app packages"
-# Older versions of this script ran `npm init -y` and installed Playwright in every project, Java ones too.
-# Remove those files only when the folder is a non-Node project, you did not ask for Node tooling, and package.json is
-# exactly what that script generated.
-is_stray_node_files() { python3 - <<'PY'
-import json, sys
-try: d = json.load(open("package.json"))
-except Exception: sys.exit(1)
-ok = (set(d.get("devDependencies", {})) == {"@playwright/test"} and not d.get("dependencies")
-      and d.get("main") == "index.js" and d.get("scripts", {}).get("test", "").startswith('echo "Error: no test specified"'))
-sys.exit(0 if ok else 1)
-PY
-}
-if [ "$PW" != yes ] && [ -z "$PKGS" ] && [ -f package.json ]; then
-  NONNODE=0
-  for f in build.gradle build.gradle.kts pom.xml pyproject.toml requirements.txt go.mod Cargo.toml Gemfile; do [ -e "$f" ] && NONNODE=1; done
-  ls ./*.csproj >/dev/null 2>&1 && NONNODE=1
-  if [ "$NONNODE" = 1 ] && is_stray_node_files; then
-    echo "Removing leftover Node files an older install.sh created in this non-Node project: package.json, package-lock.json, node_modules"
-    rm -rf node_modules package-lock.json package.json
-  fi
-fi
+say "6. Node tooling"
 if [ "$PW" = auto ]; then
-  if [ -f package.json ] || [ -n "$PKGS" ]; then PW=yes; else PW=no; fi
+  if has node; then PW=yes; else PW=no; fi
 fi
 if [ "$PW" = yes ] || [ -n "$PKGS" ]; then
   [ -f package.json ] || npm init -y >/dev/null
@@ -240,9 +303,9 @@ if [ "$PW" = yes ] || [ -n "$PKGS" ]; then
     npm install -D --save-exact $PKGS
   fi
 else
-  echo "Skipped: no package.json, no npm packages and no --playwright, so this looks like a non-Node project."
+  if has node; then echo "Skipped: Playwright was turned off with --no-playwright."; else echo "Skipped: Node is not part of this project's stack."; fi
   echo "Tests can be in any language; put them under tests/, test/, e2e/, __tests__/ or src/test/ and start each test name with its AC ID."
-  echo "For browser tests of a web UI, rerun with --playwright."
+  echo "For browser tests of a web UI, rerun and choose Node (or pass --stack node)."
 fi
 
 say "7. specify and claude in new terminals; Claude Code sign-in and folder trust"
