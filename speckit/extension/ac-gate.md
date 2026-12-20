@@ -13,5 +13,5 @@ Run this read-only check from the project root with Bash, using exactly one phas
 
 `node .specify/extensions/sdlc/analyze-ac.mjs --phase <tasks|tests>`
 
-Use `--phase tasks` right after tasks are generated (every AC is named in a test task) and `--phase tests` after implementation (every AC has a Playwright test). If I did not say which, use `tests`.
+Use `--phase tasks` right after tasks are generated (every AC is named in a test task) and `--phase tests` after implementation (every AC has an automated test, in any language). If I did not say which, use `tests`.
 Show the output as it is. If it exits non-zero, list each problem and STOP. Do not go on until it is fixed, and never edit the spec, tasks or tests only to make the check pass.

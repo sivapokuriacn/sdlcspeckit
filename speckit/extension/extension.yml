@@ -3,7 +3,7 @@ extension:
   id: "sdlc"
   name: "SDLC gates for Spec Kit"
   version: "0.3.0"
-  description: "UX, threat model, review, test and deploy steps around Spec Kit, and a gate that every acceptance criterion has a Playwright test."
+  description: "UX, threat model, review, test and deploy steps around Spec Kit, and a gate that every acceptance criterion has an automated test (any language)."
 requires:
   speckit_version: ">=1.5.0"
 provides:
@@ -19,10 +19,10 @@ provides:
       description: "Threat model the plan"
     - name: "speckit.sdlc.review"
       file: "review.md"
-      description: "Review the diff against the spec and its Playwright tests"
+      description: "Review the diff against the spec and its tests"
     - name: "speckit.sdlc.test"
       file: "test.md"
-      description: "Run the Playwright suite and write the test report"
+      description: "Run the test suite and write the test report"
     - name: "speckit.sdlc.deploy"
       file: "deploy.md"
       description: "Prepare the deployment with rollout and rollback"
@@ -38,5 +38,5 @@ hooks:
   after_implement:
     command: "speckit.sdlc.ac-gate"
     optional: false
-    description: "Every AC has a Playwright test"
+    description: "Every AC has an automated test"
     prompt: "Run the AC gate with --phase tests"

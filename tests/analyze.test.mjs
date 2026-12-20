@@ -80,3 +80,49 @@ test('analyze --phase tasks skips a spec-only folder (bugfix, hotfix) while the 
   assert.equal(analyzeTasks({ specsDir: p.specsDir }).problems.some((x) => x.kind === 'no-tasks'), false);
   assert.ok(analyze({ specsDir: p.specsDir, testDirs: [join(p.dir, 'tests')] }).problems.some((x) => x.id === 'AC-004-1-1'));
 });
+
+// ---- any language ----
+import { testTitlesFor, DEFAULT_TEST_DIRS } from '../speckit/extension/analyze-ac.mjs';
+function multi(files) {
+  const d = mkdtempSync(join(tmpdir(), 'ml-'));
+  mkdirSync(join(d, 'specs/001-api'), { recursive: true });
+  writeFileSync(join(d, 'specs/001-api/spec.md'), '- AC-001-1-1 returns hello\n- AC-001-1-2 rejects a bad operation\n');
+  for (const [p, t] of Object.entries(files)) { mkdirSync(join(d, p, '..'), { recursive: true }); writeFileSync(join(d, p), t); }
+  return d;
+}
+test('Java: @DisplayName string and a test name both count, found under src/test/java by default', () => {
+  const d = multi({
+    'src/test/java/HelloTest.java': '@Test\n@DisplayName("AC-001-1-1 returns hello")\nvoid a() {}\n@Test\nvoid AC_001_1_2_rejectsBadOperation() {}\n',
+  });
+  const r = analyze({ specsDir: join(d, 'specs'), testDirs: DEFAULT_TEST_DIRS.map((x) => join(d, x)) });
+  assert.equal(r.ok, true, JSON.stringify(r.problems)); assert.equal(r.covered, 2);
+});
+test('Kotlin, Python, C#, Go and Ruby tests are read; strings and declared names, not comments or prose', () => {
+  assert.deepEqual(testTitlesFor('X.kt', '@Test fun `x`() {}\n@DisplayName("AC-001-1-1 hello")').map((t) => t.title), ['AC-001-1-1 hello']);
+  assert.deepEqual(testTitlesFor('t.py', 'def test_AC_001_1_2_bad():\n    pass').map((t) => t.title), ['AC-001-1-2']);
+  assert.deepEqual(testTitlesFor('t.py', 'def test_x():\n    """AC-001-1-1 says hello"""').map((t) => t.title), ['AC-001-1-1 says hello']);
+  assert.deepEqual(testTitlesFor('T.cs', '[Fact(DisplayName = "AC-001-1-1 hello")]').map((t) => t.title), ['AC-001-1-1 hello']);
+  assert.deepEqual(testTitlesFor('a_test.go', 'func TestAC_001_1_1_Hello(t *testing.T) {}').map((t) => t.title), ['AC-001-1-1']);
+  assert.deepEqual(testTitlesFor('a_spec.rb', "it 'AC-001-1-1 hello' do\nend").map((t) => t.title), ['AC-001-1-1 hello']);
+  assert.deepEqual(testTitlesFor('H.java', '// AC-001-1-1 is covered somewhere else\n/* AC_001_1_2 */'), []);
+});
+test('a disabled or skipped test in any language is not coverage', () => {
+  const j = testTitlesFor('H.java', '@Disabled\n@Test\n@DisplayName("AC-001-1-1 hello")\nvoid a() {}');
+  assert.equal(j[0].skipped, true);
+  assert.equal(testTitlesFor('t.py', '@pytest.mark.skip\ndef test_AC_001_1_1_x(): pass')[0].skipped, true);
+  assert.equal(testTitlesFor('t.py', 'def test_AC_001_1_1_x(): pass')[0].skipped, false);
+  const d = multi({ 'src/test/java/H.java': '@Disabled\n@DisplayName("AC-001-1-1 hello")\nvoid a() {}\n@DisplayName("AC-001-1-2 bad")\nvoid b() {}\n' });
+  const r = analyze({ specsDir: join(d, 'specs'), testDirs: [join(d, 'src/test')] });
+  assert.ok(r.problems.some((p) => p.kind === 'skipped-only' && p.id === 'AC-001-1-1'));
+});
+test('a missing AC test is reported with the folders searched; build output and node_modules are ignored', () => {
+  const d = multi({ 'src/test/java/H.java': '@DisplayName("AC-001-1-1 hello")\nvoid a() {}', 'src/test/build/Old.java': '@DisplayName("AC-001-1-2 stale")\nvoid b() {}' });
+  const r = analyze({ specsDir: join(d, 'specs'), testDirs: [join(d, 'src/test')] });
+  const p = r.problems.find((x) => x.id === 'AC-001-1-2');
+  assert.equal(p.kind, 'uncovered'); assert.match(p.message, /looked in/);
+});
+test('an unknown or malformed ID in a non-JS test is still caught', () => {
+  const d = multi({ 'tests/h_test.py': 'def test_a():\n    """AC-001-1-1 hello"""\ndef test_b():\n    """AC-009-9-9 ghost"""\n' });
+  const r = analyze({ specsDir: join(d, 'specs'), testDirs: [join(d, 'tests')] });
+  assert.ok(r.problems.some((p) => p.kind === 'unknown-ac' && p.id === 'AC-009-9-9'));
+});

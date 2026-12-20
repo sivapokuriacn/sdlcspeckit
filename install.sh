@@ -1,10 +1,11 @@
 #!/bin/sh
 # One script to bring the SDLC framework into a project folder.
 #
-# Usage: ./install.sh <app-folder> [--install-prereqs] [--spec "what to build"] [npm-package ...]
+# Usage: ./install.sh <app-folder> [--install-prereqs] [--playwright | --no-playwright] [--spec "what to build"] [npm-package ...]
 #   ./install.sh ~/work/todo vite typescript
 #   ./install.sh ~/work/todo vite typescript --spec "A todo app: add, finish and delete todos"
 #   ./install.sh ~/work/todo --install-prereqs     (also installs git, Node and Claude Code if missing)
+#   ./install.sh ~/work/hello-api                  (a Java or other non-Node project: no npm, no Playwright)
 #
 #   1. checks git, Node 20+, Python 3; installs uv, Spec Kit and PyYAML if missing (user-level, no sudo).
 #      With --install-prereqs it also installs missing git, Node and Claude Code (macOS and Linux only; each
@@ -13,7 +14,10 @@
 #   3. adds Spec Kit's bugfix workflow and bug extension
 #   4. installs OUR extension, preset and overlays (a rerun removes and re-adds them, so it updates)
 #   5. writes .claude/settings.json (an explicit allowlist for headless workflow runs) if the app has none
-#   6. adds Playwright, any npm packages you list, and the Chromium browser to the app
+#   6. for Node or web-UI projects: adds Playwright, any npm packages you list, and the Chromium browser. A project in
+#      another language (Java, Python, ...) is left alone: the script sets up Node tooling only if the folder already has
+#      a package.json, you list npm packages, or you pass --playwright. Pass --no-playwright to skip Playwright.
+#      (Node itself is still needed on the machine: the framework's checks are Node scripts.)
 #   7. with --spec: runs /speckit-constitution, then `specify workflow run speckit` (needs the claude CLI and a
 #      folder you have trusted in Claude Code; the script checks and tells you if not)
 # It first pulls the latest framework (skip with --no-update), so rerunning it is also how you update a project.
@@ -40,9 +44,9 @@ if [ -z "$INSTALL_SH_UPDATED" ] && [ -d "$HERE/.git" ] && command -v git >/dev/n
 fi
 
 APP="${1:?usage: ./install.sh <app-folder> [--install-prereqs] [--spec \"what to build\"] [npm-package ...]}"; shift
-SPEC=""; PKGS=""; PREREQS=0
+SPEC=""; PKGS=""; PREREQS=0; PW=auto
 while [ $# -gt 0 ]; do
-  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; *) PKGS="$PKGS $1"; shift ;; esac
+  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; --playwright) PW=yes; shift ;; --no-playwright) PW=no; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
 done
 SPECIFY_VERSION="${SPECIFY_VERSION:-1.5.1}"   # the version this framework was tested with
 say() { printf '\n== %s\n' "$*"; }
@@ -134,9 +138,22 @@ J
 fi
 
 say "6. Playwright and app packages"
-[ -f package.json ] || npm init -y >/dev/null
-npm install -D --save-exact @playwright/test $PKGS
-npx playwright install chromium
+if [ "$PW" = auto ]; then
+  if [ -f package.json ] || [ -n "$PKGS" ]; then PW=yes; else PW=no; fi
+fi
+if [ "$PW" = yes ] || [ -n "$PKGS" ]; then
+  [ -f package.json ] || npm init -y >/dev/null
+  if [ "$PW" = yes ]; then
+    npm install -D --save-exact @playwright/test $PKGS
+    npx playwright install chromium
+  else
+    npm install -D --save-exact $PKGS
+  fi
+else
+  echo "Skipped: no package.json, no npm packages and no --playwright, so this looks like a non-Node project."
+  echo "Tests can be in any language; put them under tests/, test/, e2e/, __tests__/ or src/test/ and start each test name with its AC ID."
+  echo "For browser tests of a web UI, rerun with --playwright."
+fi
 
 # The script adds ~/.local/bin to its own PATH, so check what a new terminal or Claude Code will see.
 ( PATH="$ORIG_PATH"; command -v specify >/dev/null 2>&1 ) || cat <<'M'
@@ -146,6 +163,14 @@ Fix it once, then open a new terminal (and restart Claude Code):
     uv tool update-shell
 or add this line to ~/.zshrc (or ~/.bashrc):
     export PATH="$HOME/.local/bin:$PATH"
+M
+
+( PATH="$ORIG_PATH"; command -v claude >/dev/null 2>&1 ) || cat <<'M'
+
+NOTE: the 'claude' command is not available in a normal terminal, so 'specify workflow run' will fail at its
+first step with "integration 'claude' CLI not found". The Claude Code VS Code extension does not provide it.
+Fix: rerun this script with --install-prereqs, or install Claude Code from
+https://docs.anthropic.com/en/docs/claude-code/setup, run 'claude' once to sign in, then open a new terminal.
 M
 
 if [ -n "$SPEC" ]; then

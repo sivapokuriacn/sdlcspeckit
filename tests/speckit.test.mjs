@@ -64,6 +64,8 @@ test('real Spec Kit installs the extension, preset and overlays and puts our rul
   assert.match(skill('speckit-implement'), /reuseExistingServer: false/);
   assert.match(skill('speckit-plan'), /Test layout/);
   assert.match(skill('speckit-bug-fix'), /regression test/i);
+  assert.match(skill('speckit-implement'), /JUnit/); // tests are not Playwright-only
+  assert.match(skill('speckit-tasks'), /automated test/);
   assert.ok(existsSync(join(d, '.claude/skills/speckit-sdlc-review/SKILL.md')));
   for (const s of ['analyze-ac.mjs', 'verdict.mjs', 'feature.mjs']) assert.ok(existsSync(join(d, '.specify/extensions/sdlc', s)), s);
   const hooks = read(join(d, '.specify/extensions.yml'));

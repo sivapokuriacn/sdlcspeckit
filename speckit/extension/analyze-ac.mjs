@@ -1,20 +1,27 @@
 #!/usr/bin/env node
-// Read-only consistency check: every acceptance criterion in specs/*/spec.md has a Playwright test whose
-// title starts with its ID, and every test that names an AC ID names a known one. Never writes files.
-//   node analyze-ac.mjs [--phase tasks|tests] [--specs specs] [--tests tests,e2e] [--feature 001-name] [--json]
-//   --phase tasks (before the build): every AC is named in a test task of tasks.md. Default tests (after): every AC has a Playwright test.
+// Read-only consistency check: every acceptance criterion in specs/*/spec.md has an automated test whose
+// name starts with its ID, and every test that names an AC ID names a known one. Never writes files.
+// Works for any language: JS/TS tests (test('AC-001-1-1 ...')), and in Java, Kotlin, Python, C#, Go, Ruby, PHP,
+// Rust and others a string that starts with the ID (@DisplayName("AC-001-1-1 ...")) or a test name that contains it
+// (AC_001_1_1). Tests are looked for under the test folders only.
+//   node analyze-ac.mjs [--phase tasks|tests] [--specs specs] [--tests tests,test,e2e,...] [--feature 001-name] [--json]
+//   --phase tasks (before the build): every AC is named in a test task of tasks.md. Default tests (after): every AC has a test.
 // Node 20, no dependencies.
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { activeFeature } from './feature.mjs';
 
 export const AC_ID = /\bAC-\d{3}-\d+-\d+\b/g;
-const TEST_FILE = /\.(spec|test)\.(c|m)?[jt]sx?$/;
+const JS_TEST_FILE = /\.(spec|test)\.(c|m)?[jt]sx?$/;
+const OTHER_SOURCE = /\.(java|kt|kts|scala|groovy|py|cs|go|rb|php|rs|swift|dart|exs?)$/;
+const TEST_FILE = { test: (p) => JS_TEST_FILE.test(p) || OTHER_SOURCE.test(p) };
+export const DEFAULT_TEST_DIRS = ['tests', 'test', 'e2e', '__tests__', 'src/test'];
+const SKIP_DIRS = new Set(['node_modules', 'target', 'build', 'dist', 'out', 'venv', '__pycache__']);
 
 function walk(dir) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir).sort().flatMap((n) => {
-    if (n === 'node_modules' || n.startsWith('.')) return [];
+    if (SKIP_DIRS.has(n) || n.startsWith('.')) return [];
     const p = join(dir, n);
     return statSync(p).isDirectory() ? walk(p) : [p];
   });
@@ -34,6 +41,22 @@ export function testTitles(src) {
   const out = [];
   const re = /\b(?:test|it)(\.(?:skip|fixme))?\s*\(\s*(['"`])((?:\\.|(?!\2)[^\\])*)\2/g;
   for (const m of src.matchAll(re)) out.push({ title: m[3], skipped: !!m[1] });
+  return out;
+}
+
+// Titles from a test file of any language. JS/TS use test('..') as above. Elsewhere a title is a string literal that
+// starts with an AC ID, or a declared test name containing AC_NNN_story_n (identifiers cannot hold hyphens).
+const SKIP_MARK = /@Disabled|@Ignore|pytest\.mark\.(skip|xfail)|unittest\.skip|\[Ignore|Skip\s*=|\.skip\(|\bxit\(|\bxtest\(|\bt\.Skip|#\[ignore\]/;
+const DECL = /\b(def|void|fun|func|fn|function|public|private|protected|internal|static|async|sub|it|test|Test)\b/;
+export function testTitlesFor(file, src) {
+  if (JS_TEST_FILE.test(file)) return testTitles(src);
+  const out = [];
+  const lines = src.split('\n');
+  lines.forEach((line, i) => {
+    const skipped = lines.slice(Math.max(0, i - 3), i + 1).some((l) => SKIP_MARK.test(l));
+    for (const m of line.matchAll(/(["'`])\s*(AC[-_]\d{3}[-_]\d+[-_]\d+)\b([^"'`]*)/g)) out.push({ title: m[2].replace(/_/g, '-') + m[3], skipped });
+    if (DECL.test(line)) for (const m of line.matchAll(/(?<![0-9])AC_(\d{3})_(\d+)_(\d+)(?![0-9])/g)) out.push({ title: `AC-${m[1]}-${m[2]}-${m[3]}`, skipped });
+  });
   return out;
 }
 
@@ -58,7 +81,7 @@ export function analyzeTasks({ specsDir = 'specs', feature = null } = {}) {
   return { ok: problems.length === 0, acCount, covered, problems };
 }
 
-export function analyze({ specsDir = 'specs', testDirs = ['tests', 'e2e'], feature = null } = {}) {
+export function analyze({ specsDir = 'specs', testDirs = DEFAULT_TEST_DIRS, feature = null } = {}) {
   const problems = [];
   const specs = new Map(); // id -> spec file
   const dirs = existsSync(specsDir) ? readdirSync(specsDir).filter((d) => statSync(join(specsDir, d)).isDirectory()).sort() : [];
@@ -75,7 +98,7 @@ export function analyze({ specsDir = 'specs', testDirs = ['tests', 'e2e'], featu
   const covered = new Map(); // id -> [{file,title}]
   const skippedOnly = new Map();
   for (const dir of testDirs) for (const file of walk(dir).filter((p) => TEST_FILE.test(p))) {
-    for (const { title, skipped } of testTitles(readFileSync(file, 'utf8'))) {
+    for (const { title, skipped } of testTitlesFor(file, readFileSync(file, 'utf8'))) {
       const m = /^(AC-[A-Za-z0-9-]*)/.exec(title);
       if (!m) continue;
       const id = /^AC-\d{3}-\d+-\d+\b/.exec(title)?.[0];
@@ -87,7 +110,7 @@ export function analyze({ specsDir = 'specs', testDirs = ['tests', 'e2e'], featu
   }
   for (const [id, f] of specs) {
     if (feature && !f.includes(`/${feature}/`)) continue;
-    if (!covered.has(id)) problems.push({ kind: skippedOnly.has(id) ? 'skipped-only' : 'uncovered', id, message: skippedOnly.has(id) ? `${id} is only covered by skipped tests` : `${id} (${f}) has no Playwright test` });
+    if (!covered.has(id)) problems.push({ kind: skippedOnly.has(id) ? 'skipped-only' : 'uncovered', id, message: skippedOnly.has(id) ? `${id} is only covered by skipped tests` : `${id} (${f}) has no test whose name starts with it (looked in ${testDirs.join(', ')})` });
   }
   return { ok: problems.length === 0, acCount: specs.size, covered: [...covered.keys()].length, problems };
 }
@@ -96,7 +119,7 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
   const a = process.argv.slice(2);
   const opt = (n, d) => (a.includes(n) ? a[a.indexOf(n) + 1] : d);
   const phase = opt('--phase', 'tests');
-  const r = phase === 'tasks' ? analyzeTasks({ specsDir: opt('--specs', 'specs'), feature: opt('--feature', activeFeature()) }) : analyze({ specsDir: opt('--specs', 'specs'), testDirs: opt('--tests', 'tests,e2e').split(','), feature: opt('--feature', null) });
+  const r = phase === 'tasks' ? analyzeTasks({ specsDir: opt('--specs', 'specs'), feature: opt('--feature', activeFeature()) }) : analyze({ specsDir: opt('--specs', 'specs'), testDirs: opt('--tests', DEFAULT_TEST_DIRS.join(',')).split(','), feature: opt('--feature', null) });
   if (a.includes('--json')) console.log(JSON.stringify(r, null, 2));
   else {
     console.log(`analyze: ${r.acCount} acceptance criteria, ${r.covered} with a test`);
