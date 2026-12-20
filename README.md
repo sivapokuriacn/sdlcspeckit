@@ -13,17 +13,29 @@ We ship no workflow of our own. Spec Kit's first-party `speckit` (specify, plan,
 
 ## Install into your app
 
-One script does the setup. It needs Node 20+, git and Claude Code, and reports any that are missing; add `--install-prereqs` to have it install them (macOS and Linux only; it prints each command first, and you still sign in to Claude Code yourself):
+Everything is in one script. Clone this repo and run it with your project folder:
 
 ```
 git clone https://github.com/sivapokuriacn/sdlcspeckit.git
 cd sdlcspeckit
-./install.sh ~/work/todo vite typescript
-./install.sh ~/work/todo vite typescript --spec "A todo app: add, finish and delete todos"
-./install.sh ~/work/todo --install-prereqs
+./install.sh ~/work/todo --install-prereqs vite typescript            # a Node web app
+./install.sh ~/work/hello-api --install-prereqs --java                # a Java / Spring Boot project
+./install.sh ~/work/todo --install-prereqs --spec "A todo app: add, finish and delete todos"   # also builds it
 ```
 
-The script installs uv, Spec Kit (pinned to the tested version, `SPECIFY_VERSION` overrides) and PyYAML if they are missing, at user level with no sudo. Then it sets up the folder: `git init`, `specify init`, Spec Kit's `bugfix` workflow and `bug` extension, our extension, preset and both overlays, a `.claude/settings.json` allowlist (only if the app has none), and, for Node or web-UI projects, Playwright with your npm packages and the Chromium browser. A project in another language (Java, Python, ...) gets no npm and no Playwright unless it already has a `package.json`, you list npm packages, or you pass `--playwright` (`--no-playwright` skips it). Node is still needed on the machine, because the framework's checks are Node scripts. With `--spec` it also runs `/speckit-constitution` and `specify workflow run speckit`. That needs the `claude` CLI and a folder you have trusted: run `claude` in the folder once and accept the trust prompt, or the script tells you to. Rerun the same command any time to update a project: the script first pulls the latest framework (`--no-update` skips that, and a failed pull falls back to the version on disk), then removes and re-adds our extension, preset and overlays. There is no separate update script. Your app code, your constitution and an existing `.claude/settings.json` are left alone. The agent cannot install npm packages itself under some organization policies, which is why the script does it.
+What the script does, in order:
+1. Checks git, Node 20+ and Python 3, and installs uv, Spec Kit (pinned to the tested version, `SPECIFY_VERSION` overrides) and PyYAML if missing. With `--install-prereqs` it also installs missing git, Node and Claude Code (Homebrew on macOS, apt or dnf on Linux; each command is printed first and sudo may ask for your password).
+2. Creates the folder, runs `git init` and `specify init` (no prompts). For a Java project (`--java`, or a `build.gradle` or `pom.xml` in the folder) it checks for a JDK and Gradle or Maven, and with `--install-prereqs` installs a JDK, and Gradle on macOS with Homebrew.
+3. Adds Spec Kit's `bugfix` workflow and `bug` extension.
+4. Installs our extension, preset and both overlays. Every run removes and re-adds them, so a rerun updates the project.
+5. Merges a permission setup into `.claude/settings.json` so unattended workflow runs can edit files in the project and run an explicit list of build and test commands. Your own settings are kept.
+6. For Node or web-UI projects, installs Playwright, your npm packages and the Chromium browser. A project in another language gets none of that unless it already has a `package.json`, you list packages, or you pass `--playwright` (`--no-playwright` skips it). Leftover `package.json`, `package-lock.json` and `node_modules` that older versions of the script created in a non-Node project are removed, but only when they match exactly what the script generated.
+7. Makes `specify` and `claude` work in new terminals (it adds `~/.local/bin` to your shell profile if needed), then, in an interactive terminal, opens Claude Code once so you can sign in and trust the folder.
+8. With `--spec`, runs `/speckit-constitution` and then `specify workflow run speckit`.
+
+Rerun the same command any time to update a project: the script first pulls the latest framework (`--no-update` skips that, and a failed pull falls back to the version on disk). There is no separate update script. Your app code, constitution and specs are left alone.
+
+What stays manual: signing in to Claude Code and accepting its trust prompt (the script opens Claude Code for you, but it cannot answer for you, and project settings apply only to a trusted folder); opening a new terminal if the script changed your PATH; and Homebrew itself on a Mac without it (the script says so). Node is needed on every machine, even for Java projects, because the framework's checks are Node scripts.
 
 ## Run
 
@@ -36,6 +48,15 @@ specify workflow resume <run-id>     # at a human gate
 Run `/speckit-constitution` once per project before the first run. The overlay does not include it.
 
 What `speckit` runs once overlaid: specify, clarify, spec gate, plan, UX design, threats, plan gate, tasks, AC check, analyze, implement, AC check, review, UX review, test, deploy gate, deploy. `bugfix` gets review and test added after Spec Kit's own bug test. UX steps write `No screens` and pass when the feature has no UI.
+
+### Unattended runs, gates and what to expect
+
+- **Approving gates without a terminal.** Spec Kit's own gates take their verdict as an input: `specify workflow resume <run-id> -i speckit_review_spec_verdict=approve` (and `speckit_review_plan_verdict`). Our deploy gate can only be approved in a real terminal (`specify workflow resume <run-id>`), because an overlay cannot declare an input. That suits a deploy approval.
+- **Clarify questions.** An unattended run cannot answer questions, so the clarify step picks the recommended option for each ambiguity, records it under Clarifications in the spec, and lists the choices for you to overrule at the spec gate.
+- **CI workflows.** Claude Code does not let an unattended run write under `.github/workflows/`. The agent stages CI files under `specs/<feature>/ci/` and says so in `build.md`; a person reviews them and copies them into `.github/workflows/`.
+- **Java, Python and other stacks.** The machine needs that stack's toolchain (for example a JDK and Gradle). The framework does not install it. Without it the build and tests cannot run, the review stops the workflow at REQUEST CHANGES, and that is correct. Test commands the headless agent may use are in `.claude/settings.json` (`java`, `gradle`, `./gradlew`, `mvn`, `python3`, `pytest`, `dotnet`, `go` and Node tools); add more there if your stack needs them.
+- **Leftovers from older versions.** Earlier versions of `install.sh` created a `package.json`, `package-lock.json` and `node_modules` in every project. If your project is Java or another non-Node stack, delete them; nothing needs them.
+- **Permissions apply to a trusted folder.** After a Claude Code update, if a run suddenly says it "requested permissions to write", rerun `install.sh`: it merges the current permission setup into `.claude/settings.json` without losing your own settings.
 
 ## What is Spec Kit's and what is ours
 
@@ -60,9 +81,10 @@ The JSON-role compiler, per-tool packages and zips, Copilot packaging, hooks and
 ## Unverified
 
 - Non-Node projects: the any-language AC check is unit-tested on Java, Kotlin, Python, C#, Go and Ruby test snippets, and `install.sh` was tried on an empty folder, but no real Java, Python or other non-Node project has been built with a real model. Skipped-test detection in those languages is pattern-based and can miss unusual styles.
+- A teammate's Spring Boot and Gradle run (specify, plan, UX, threats, tasks, analyze and a partial implement) found the any-language AC check working on real Java tests (6 of 6 criteria). The run stopped at review because that machine had no JDK or Gradle, and the CI workflow could not be written (see above). The Spring Boot code was never compiled or run.
 - Real model run: one small todo app (a Node web UI: Vite, TypeScript) went through specify, clarify, plan, UX design, threats, tasks, analyze, implement, code review, UX review and test with a real Claude, with the hard-stop checks passing or failing as designed. The steps were driven one at a time from a script, not by `specify workflow run` end to end, and the deploy gate and deploy step have never run. One app, one model, one machine (macOS).
 - Tests (`npm test`) run the composed workflow against Spec Kit's real engine with a stub `claude`, which proves step order, hard stops and gates only.
-- `install.sh` has been tried on macOS only. Its self-update was tested against a local stand-in repo, not GitHub. Teammates whose framework folder predates it must run `git pull` once by hand; after that it updates itself. `--install-prereqs` was checked only for the case where everything is present (it installs nothing) and for its missing-Homebrew message; the actual installs of git, Node and Claude Code (Homebrew, apt, dnf, Anthropic's installer) have not been run. On Linux it does not install Node, because distro packages are often too old. Its installs of uv, Spec Kit and PyYAML (used only when they are missing) and its `--spec` run were not exercised: the machine it was built on already had the tools, and the folder had to be trusted first.
+- `install.sh` has been tried on macOS only. Its JDK and Gradle installs (Homebrew, apt, dnf), the Claude Code and Node installs, and the uv and Spec Kit installs were never run, because the machine it was built on already had those tools or no Homebrew. The PATH fix, stray-file cleanup, permission merge, `specify init` without prompts and the sign-in and trust step (with a stand-in `claude`) were run, using a fake home directory so the real shell profile was not touched. Its self-update was tested against a local stand-in repo, not GitHub. Teammates whose framework folder predates it must run `git pull` once by hand; after that it updates itself. `--install-prereqs` was checked only for the case where everything is present (it installs nothing) and for its missing-Homebrew message; the actual installs of git, Node and Claude Code (Homebrew, apt, dnf, Anthropic's installer) have not been run. On Linux it does not install Node, because distro packages are often too old. Its installs of uv, Spec Kit and PyYAML (used only when they are missing) and its `--spec` run were not exercised: the machine it was built on already had the tools, and the folder had to be trusted first.
 - Install of the extension, preset and overlays, and the appended text in Spec Kit's skills, is tested against a real Spec Kit 1.5.1.
 - Spec Kit's community `pipeline` workflow (adds analyze and converge) is discovery-only and cannot be installed by id; not used.
 - Spec Kit with Copilot.

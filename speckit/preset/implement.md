@@ -10,6 +10,7 @@
 - If the app cannot be started or the suite cannot run, say `UNVERIFIED` and why. Never claim a pass you did not see.
 - Write what you built and where to `specs/<feature>/build.md`.
 - Before you finish run `node .specify/extensions/sdlc/analyze-ac.mjs --phase tests`.
+- Claude Code refuses to write under `.github/workflows/` in an unattended run, and that protection must not be worked around. Write any CI workflow to `specs/<feature>/ci/<name>.yml` instead, say in `build.md` that a person has to review it and copy it to `.github/workflows/`, and mark the CI task as waiting for that copy, not done.
 
 If the feature has a web UI, also:
 - Test it in a browser with Playwright. Start the app on a dedicated port with `reuseExistingServer: false`; reusing a server can run the suite against a different app.

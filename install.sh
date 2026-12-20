@@ -1,25 +1,32 @@
 #!/bin/sh
 # One script to bring the SDLC framework into a project folder.
 #
-# Usage: ./install.sh <app-folder> [--install-prereqs] [--playwright | --no-playwright] [--spec "what to build"] [npm-package ...]
+# Usage: ./install.sh <app-folder> [--install-prereqs] [--java] [--playwright | --no-playwright] [--spec "what to build"] [npm-package ...]
 #   ./install.sh ~/work/todo vite typescript
 #   ./install.sh ~/work/todo vite typescript --spec "A todo app: add, finish and delete todos"
 #   ./install.sh ~/work/todo --install-prereqs     (also installs git, Node and Claude Code if missing)
-#   ./install.sh ~/work/hello-api                  (a Java or other non-Node project: no npm, no Playwright)
+#   ./install.sh ~/work/hello-api --install-prereqs --java   (a Java project: also installs a JDK and Gradle; no npm, no Playwright)
 #
 #   1. checks git, Node 20+, Python 3; installs uv, Spec Kit and PyYAML if missing (user-level, no sudo).
 #      With --install-prereqs it also installs missing git, Node and Claude Code (macOS and Linux only; each
 #      command is printed before it runs; sudo may ask for your password; you still sign in to Claude Code yourself)
-#   2. creates the folder, runs `git init` and `specify init` if not done yet
+#   2. creates the folder, runs `git init` and `specify init` if not done yet; for a Java project (--java, or a build.gradle /
+#      pom.xml in the folder) checks for a JDK and Gradle or Maven, and with --install-prereqs installs what is missing
 #   3. adds Spec Kit's bugfix workflow and bug extension
 #   4. installs OUR extension, preset and overlays (a rerun removes and re-adds them, so it updates)
-#   5. writes .claude/settings.json (an explicit allowlist for headless workflow runs) if the app has none
+#   5. merges a permission setup into .claude/settings.json for headless workflow runs: edits inside the project, plus
+#      an explicit command list (node, npm, git, java, gradle, mvn, python3, ...); your existing settings are kept
 #   6. for Node or web-UI projects: adds Playwright, any npm packages you list, and the Chromium browser. A project in
 #      another language (Java, Python, ...) is left alone: the script sets up Node tooling only if the folder already has
 #      a package.json, you list npm packages, or you pass --playwright. Pass --no-playwright to skip Playwright.
+#      Leftover package.json / package-lock.json / node_modules that an older version of this script created in a
+#      non-Node project are removed (only when they match exactly what it generated).
 #      (Node itself is still needed on the machine: the framework's checks are Node scripts.)
 #   7. with --spec: runs /speckit-constitution, then `specify workflow run speckit` (needs the claude CLI and a
 #      folder you have trusted in Claude Code; the script checks and tells you if not)
+#   7. makes `specify` and `claude` available in new terminals (adds ~/.local/bin to your shell profile if needed), then,
+#      in an interactive terminal, opens Claude Code once so you can sign in and trust the folder
+#   8. with --spec: runs /speckit-constitution, then `specify workflow run speckit`
 # It first pulls the latest framework (skip with --no-update), so rerunning it is also how you update a project.
 # Safe to rerun. Without --install-prereqs, missing git, Node or Claude Code are reported, not installed.
 set -e
@@ -44,9 +51,9 @@ if [ -z "$INSTALL_SH_UPDATED" ] && [ -d "$HERE/.git" ] && command -v git >/dev/n
 fi
 
 APP="${1:?usage: ./install.sh <app-folder> [--install-prereqs] [--spec \"what to build\"] [npm-package ...]}"; shift
-SPEC=""; PKGS=""; PREREQS=0; PW=auto
+SPEC=""; PKGS=""; PREREQS=0; PW=auto; JAVA=0
 while [ $# -gt 0 ]; do
-  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; --playwright) PW=yes; shift ;; --no-playwright) PW=no; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
+  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; --playwright) PW=yes; shift ;; --java) JAVA=1; shift ;; --no-playwright) PW=no; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
 done
 SPECIFY_VERSION="${SPECIFY_VERSION:-1.5.1}"   # the version this framework was tested with
 say() { printf '\n== %s\n' "$*"; }
@@ -104,7 +111,31 @@ say "2. Spec Kit in $APP"
 mkdir -p "$APP" && cd "$APP"
 APP="$(pwd -P)"
 [ -d .git ] || git init -q
-[ -d .specify ] || specify init --here --integration claude --force $AGENT_FLAG
+[ -d .specify ] || specify init --here --integration claude --force --non-interactive --script sh $AGENT_FLAG
+
+JAVA_PROJECT=$JAVA
+for f in build.gradle build.gradle.kts settings.gradle settings.gradle.kts pom.xml gradlew mvnw; do [ -e "$f" ] && JAVA_PROJECT=1; done
+if [ "$JAVA_PROJECT" = 1 ]; then
+  say "2b. Java toolchain"
+  if java -version >/dev/null 2>&1; then
+    echo "JDK found: $(java -version 2>&1 | head -1)"
+  else
+    missing "a JDK (Java 17 or newer)" "Install one: https://adoptium.net"
+    case "$OS" in
+      Darwin) command -v brew >/dev/null || need "Homebrew (to install a JDK)" "Install it from https://brew.sh, or install a JDK from https://adoptium.net, then rerun."
+              run brew install --cask temurin ;;
+      Linux) if command -v apt-get >/dev/null; then run sudo apt-get install -y openjdk-17-jdk
+             elif command -v dnf >/dev/null; then run sudo dnf install -y java-17-openjdk-devel
+             else need "a JDK" "No apt-get or dnf found; install a JDK from https://adoptium.net."; fi ;;
+      *) need "a JDK" "--install-prereqs supports macOS and Linux only; install a JDK from https://adoptium.net." ;;
+    esac
+    java -version >/dev/null 2>&1 || need "a working JDK" "The install finished but 'java' still does not run. Open a new terminal and rerun."
+  fi
+  if [ ! -e gradlew ] && [ ! -e mvnw ] && ! command -v gradle >/dev/null && ! command -v mvn >/dev/null; then
+    if [ "$PREREQS" = 1 ] && [ "$OS" = Darwin ] && command -v brew >/dev/null; then run brew install gradle
+    else echo "Note: no Gradle, Maven or wrapper found. The build needs one: install Gradle (macOS: brew install gradle; or https://gradle.org/install), or rerun with --install-prereqs on macOS with Homebrew."; fi
+  fi
+fi
 
 say "3. Spec Kit's own bugfix workflow and bug extension"
 [ -d .specify/workflows/bugfix ] || specify workflow add bugfix
@@ -121,23 +152,51 @@ specify workflow overlay add "$HERE/speckit/overlays/speckit.yml"
 specify workflow overlay add "$HERE/speckit/overlays/bugfix.yml"
 
 say "5. Claude Code permissions for headless workflow runs"
-if [ -e .claude/settings.json ]; then
-  echo "Keeping your existing .claude/settings.json"
-else
-  mkdir -p .claude
-  cat > .claude/settings.json <<'J'
-{
-  "permissions": {
-    "allow": ["Read", "Write", "Edit", "Glob", "Grep",
-      "Bash(node:*)", "Bash(npm:*)", "Bash(npx:*)", "Bash(mkdir:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(sed:*)",
-      "Bash(git:*)", "Bash(bash:*)", "Bash(.specify/scripts/bash/*)", "Bash(lsof:*)", "Bash(kill:*)"]
-  }
-}
-J
-  echo "Wrote .claude/settings.json (no wildcard tools; edit it if you want it tighter)"
-fi
+# 'specify workflow run' calls claude with no prompts, so the project must pre-approve what the steps need:
+# file edits inside the project (acceptEdits) and an explicit list of commands. Merged into any existing file.
+# Claude Code never lets an unattended run write under .github/workflows/; the preset tells the agent to stage CI files.
+mkdir -p .claude
+python3 - <<'PY'
+import json, os
+p = ".claude/settings.json"
+try: d = json.load(open(p))
+except Exception: d = {}
+perm = d.setdefault("permissions", {})
+perm.setdefault("defaultMode", "acceptEdits")
+want = ["Read", "Glob", "Grep",
+  "Bash(node:*)", "Bash(npm:*)", "Bash(npx:*)", "Bash(mkdir:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(sed:*)",
+  "Bash(git:*)", "Bash(bash:*)", "Bash(.specify/scripts/bash/*)", "Bash(lsof:*)", "Bash(kill:*)",
+  "Bash(java:*)", "Bash(javac:*)", "Bash(gradle:*)", "Bash(./gradlew:*)", "Bash(mvn:*)", "Bash(./mvnw:*)",
+  "Bash(python3:*)", "Bash(pytest:*)", "Bash(dotnet:*)", "Bash(go:*)"]
+allow = perm.setdefault("allow", [])
+added = [x for x in want if x not in allow]
+allow.extend(added)
+json.dump(d, open(p, "w"), indent=2); open(p, "a").write("\n")
+print("Updated .claude/settings.json: defaultMode %s, %d command rules added (existing rules kept)" % (perm["defaultMode"], len(added)))
+PY
 
 say "6. Playwright and app packages"
+# Older versions of this script ran `npm init -y` and installed Playwright in every project, Java ones too.
+# Remove those files only when the folder is a non-Node project, you did not ask for Node tooling, and package.json is
+# exactly what that script generated.
+is_stray_node_files() { python3 - <<'PY'
+import json, sys
+try: d = json.load(open("package.json"))
+except Exception: sys.exit(1)
+ok = (set(d.get("devDependencies", {})) == {"@playwright/test"} and not d.get("dependencies")
+      and d.get("main") == "index.js" and d.get("scripts", {}).get("test", "").startswith('echo "Error: no test specified"'))
+sys.exit(0 if ok else 1)
+PY
+}
+if [ "$PW" != yes ] && [ -z "$PKGS" ] && [ -f package.json ]; then
+  NONNODE=0
+  for f in build.gradle build.gradle.kts pom.xml pyproject.toml requirements.txt go.mod Cargo.toml Gemfile; do [ -e "$f" ] && NONNODE=1; done
+  ls ./*.csproj >/dev/null 2>&1 && NONNODE=1
+  if [ "$NONNODE" = 1 ] && is_stray_node_files; then
+    echo "Removing leftover Node files an older install.sh created in this non-Node project: package.json, package-lock.json, node_modules"
+    rm -rf node_modules package-lock.json package.json
+  fi
+fi
 if [ "$PW" = auto ]; then
   if [ -f package.json ] || [ -n "$PKGS" ]; then PW=yes; else PW=no; fi
 fi
@@ -155,53 +214,69 @@ else
   echo "For browser tests of a web UI, rerun with --playwright."
 fi
 
+say "7. specify and claude in new terminals; Claude Code sign-in and folder trust"
 # The script adds ~/.local/bin to its own PATH, so check what a new terminal or Claude Code will see.
-( PATH="$ORIG_PATH"; command -v specify >/dev/null 2>&1 ) || cat <<'M'
-
-NOTE: 'specify' is not on your normal PATH, so new terminals and Claude Code will say "specify: command not found".
-Fix it once, then open a new terminal (and restart Claude Code):
-    uv tool update-shell
-or add this line to ~/.zshrc (or ~/.bashrc):
-    export PATH="$HOME/.local/bin:$PATH"
+NEWTERM=0
+if ! ( PATH="$ORIG_PATH"; command -v specify >/dev/null 2>&1 ); then
+  echo "'specify' is not on your normal PATH, so new terminals and Claude Code would say \"specify: command not found\"."
+  UVBIN="$(command -v uv 2>/dev/null || true)"
+  UVOUT=""; UVRC=1
+  [ -z "$UVBIN" ] || { UVOUT="$(PATH="$ORIG_PATH" "$UVBIN" tool update-shell 2>&1)" && UVRC=0 || UVRC=1; echo "$UVOUT"; }
+  if [ "$UVRC" = 0 ] || printf %s "$UVOUT" | grep -q "up-to-date"; then
+    NEWTERM=1
+  else
+    case "$(basename "${SHELL:-sh}")" in zsh) RC="$HOME/.zshrc" ;; bash) if [ "$OS" = Darwin ]; then RC="$HOME/.bash_profile"; else RC="$HOME/.bashrc"; fi ;; *) RC="$HOME/.profile" ;; esac
+    grep -qs 'HOME/.local/bin' "$RC" || { echo "  + adding ~/.local/bin to PATH in $RC"; printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$RC"; }
+    NEWTERM=1
+  fi
+fi
+( PATH="$ORIG_PATH"; command -v claude >/dev/null 2>&1 ) || command -v claude >/dev/null 2>&1 || cat <<'M'
+The 'claude' command is not installed, so 'specify workflow run' would fail at its first step ("integration 'claude' CLI not found").
+The Claude Code VS Code extension does not provide it. Rerun this script with --install-prereqs, or install Claude Code from
+https://docs.anthropic.com/en/docs/claude-code/setup, then rerun.
 M
 
-( PATH="$ORIG_PATH"; command -v claude >/dev/null 2>&1 ) || cat <<'M'
-
-NOTE: the 'claude' command is not available in a normal terminal, so 'specify workflow run' will fail at its
-first step with "integration 'claude' CLI not found". The Claude Code VS Code extension does not provide it.
-Fix: rerun this script with --install-prereqs, or install Claude Code from
-https://docs.anthropic.com/en/docs/claude-code/setup, run 'claude' once to sign in, then open a new terminal.
-M
-
-if [ -n "$SPEC" ]; then
-  say "7. Constitution and workflow"
-  command -v claude >/dev/null || need "the claude CLI" "Install Claude Code, then rerun with the same --spec."
-  TRUSTED=$(APP="$APP" python3 -c "
+is_trusted() { APP="$APP" python3 -c "
 import json,os
 try: d=json.load(open(os.path.expanduser('~/.claude.json')))
 except Exception: d={}
-print('yes' if (d.get('projects') or {}).get(os.environ['APP'],{}).get('hasTrustDialogAccepted') else 'no')")
-  if [ "$TRUSTED" != "yes" ]; then
-    echo "This folder is not trusted in Claude Code yet, so its permission settings would be ignored and the run would stall."
-    echo "Do this once: cd \"$APP\" && claude   (accept the trust prompt, then /exit), then rerun this script with the same --spec."
+print('yes' if (d.get('projects') or {}).get(os.environ['APP'],{}).get('hasTrustDialogAccepted') else 'no')"; }
+ensure_trust() {
+  [ "$(is_trusted)" = yes ] && return 0
+  command -v claude >/dev/null 2>&1 || return 1
+  [ -t 0 ] || return 1
+  printf 'Claude Code must sign in and trust this folder once. Open it now? [Y/n] '; read -r ans
+  case "$ans" in n|N|no|NO) return 1 ;; esac
+  echo "Claude Code will open. Sign in if it asks, accept the trust prompt, then type /exit to carry on."
+  ( cd "$APP" && claude ) || true
+  [ "$(is_trusted)" = yes ]
+}
+TRUST=no; ensure_trust && TRUST=yes
+[ "$TRUST" = yes ] && echo "Folder trusted in Claude Code." || echo "Not done yet: in $APP run 'claude' once, sign in, accept the trust prompt and /exit. Project settings apply only after that."
+
+if [ -n "$SPEC" ]; then
+  say "8. Constitution and workflow"
+  command -v claude >/dev/null || need "the claude CLI" "Install Claude Code, then rerun with the same --spec."
+  if [ "$TRUST" != yes ]; then
+    echo "Not running the workflow: the folder is not trusted in Claude Code yet, so its permission settings would be ignored and the run would stall."
+    echo "Do the trust step above, then rerun this script with the same --spec."
     exit 0
   fi
   [ -f .specify/.constitution-done ] || {
     claude -p "/speckit-constitution Project: $SPEC. Keep principles short." </dev/null && touch .specify/.constitution-done
   }
   specify workflow run speckit -i integration=claude -i spec="$SPEC"
-  echo "If the run paused at a gate: specify workflow resume <run-id>"
+  echo "If the run paused at a gate: specify workflow resume <run-id> -i speckit_review_spec_verdict=approve   (or speckit_review_plan_verdict)"
   exit 0
 fi
 
 say "Done"
+[ "$NEWTERM" = 1 ] && echo "Your shell profile was updated: open a NEW terminal (and restart Claude Code) before running specify or claude."
 cat <<M
 Next, in $APP:
-  1. Open the folder in Claude Code and accept the trust prompt (project settings apply only once it is trusted).
-  2. Run /speckit-constitution once.
-  3. Build:   specify workflow run speckit -i spec="Describe the app or feature"
+  1. Run /speckit-constitution once (or rerun this script with --spec "Describe the app or feature" to do steps 1 and 2).
+  2. Build:   specify workflow run speckit -i spec="Describe the app or feature"
      Fix bug: specify workflow run bugfix -i report="..." -i slug=short-name
   Resume at a human gate: specify workflow resume <run-id>
-Or do steps 2 and 3 for you: rerun with --spec "Describe the app or feature" (after step 1).
-Rerun this script after pulling framework updates.
+Rerun this script any time to update the project.
 M

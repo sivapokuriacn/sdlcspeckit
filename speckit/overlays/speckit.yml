@@ -7,7 +7,7 @@ edits:
       command: speckit.clarify
       integration: "{{ inputs.integration }}"
       input:
-        args: "{{ inputs.spec }}"
+        args: "This is an unattended workflow run and nobody can answer questions. Do not ask any. For each open ambiguity pick the recommended option, record it under a Clarifications section of the spec, and list every choice you made so the person reviewing the spec gate can overrule it. Feature: {{ inputs.spec }}"
   - insert_after: plan
     step:
       id: sdlc-ux-design
