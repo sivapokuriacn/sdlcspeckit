@@ -16,17 +16,38 @@
 #   6. adds Playwright, any npm packages you list, and the Chromium browser to the app
 #   7. with --spec: runs /speckit-constitution, then `specify workflow run speckit` (needs the claude CLI and a
 #      folder you have trusted in Claude Code; the script checks and tells you if not)
+# It first pulls the latest framework (skip with --no-update), so rerunning it is also how you update a project.
 # Safe to rerun. Without --install-prereqs, missing git, Node or Claude Code are reported, not installed.
 set -e
+HERE="$(cd "$(dirname "$0")" && pwd)"
+
+# Pull the latest framework first, so one command both updates and installs. Skip with --no-update.
+# If the pull fails (offline, no access, local edits) it carries on with the version on disk.
+if [ -z "$INSTALL_SH_UPDATED" ] && [ -d "$HERE/.git" ] && command -v git >/dev/null; then
+  case " $* " in *" --no-update "*) ;; *)
+    printf '\n== Updating the framework\n'
+    BEFORE=$(git -C "$HERE" rev-parse HEAD 2>/dev/null)
+    if GIT_TERMINAL_PROMPT=0 git -C "$HERE" pull --ff-only -q 2>/dev/null; then
+      if [ "$BEFORE" != "$(git -C "$HERE" rev-parse HEAD 2>/dev/null)" ]; then
+        echo "Framework updated; restarting with the new script"
+        INSTALL_SH_UPDATED=1 exec "$0" "$@"
+      fi
+      echo "Framework is up to date"
+    else
+      echo "Could not update the framework (offline, no access, or local edits); using the version on disk"
+    fi ;;
+  esac
+fi
+
 APP="${1:?usage: ./install.sh <app-folder> [--install-prereqs] [--spec \"what to build\"] [npm-package ...]}"; shift
 SPEC=""; PKGS=""; PREREQS=0
 while [ $# -gt 0 ]; do
-  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
+  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; *) PKGS="$PKGS $1"; shift ;; esac
 done
-HERE="$(cd "$(dirname "$0")" && pwd)"
 SPECIFY_VERSION="${SPECIFY_VERSION:-1.5.1}"   # the version this framework was tested with
 say() { printf '\n== %s\n' "$*"; }
 need() { echo "Missing: $1"; echo "  $2"; exit 1; }
+ORIG_PATH="$PATH"
 PATH="$HOME/.local/bin:$(python3 -m site --user-base 2>/dev/null)/bin:$PATH"; export PATH
 
 run() { echo "  + $*"; "$@"; }
@@ -116,6 +137,16 @@ say "6. Playwright and app packages"
 [ -f package.json ] || npm init -y >/dev/null
 npm install -D --save-exact @playwright/test $PKGS
 npx playwright install chromium
+
+# The script adds ~/.local/bin to its own PATH, so check what a new terminal or Claude Code will see.
+( PATH="$ORIG_PATH"; command -v specify >/dev/null 2>&1 ) || cat <<'M'
+
+NOTE: 'specify' is not on your normal PATH, so new terminals and Claude Code will say "specify: command not found".
+Fix it once, then open a new terminal (and restart Claude Code):
+    uv tool update-shell
+or add this line to ~/.zshrc (or ~/.bashrc):
+    export PATH="$HOME/.local/bin:$PATH"
+M
 
 if [ -n "$SPEC" ]; then
   say "7. Constitution and workflow"
