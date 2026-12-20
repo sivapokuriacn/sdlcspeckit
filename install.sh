@@ -11,7 +11,8 @@
 #      With --install-prereqs it also installs missing git, Node and Claude Code (macOS and Linux only; each
 #      command is printed before it runs; sudo may ask for your password; you still sign in to Claude Code yourself)
 #   2. creates the folder, runs `git init` and `specify init` if not done yet; for a Java project (--java, or a build.gradle /
-#      pom.xml in the folder) checks for a JDK and Gradle or Maven, and with --install-prereqs installs what is missing
+#      pom.xml in the folder) checks for a JDK and Gradle or Maven, and with --install-prereqs installs what is missing (Homebrew, apt or dnf, else a user-level
+#      download from adoptium.net and gradle.org); a failure here only warns, the rest of the setup carries on
 #   3. adds Spec Kit's bugfix workflow and bug extension
 #   4. installs OUR extension, preset and overlays (a rerun removes and re-adds them, so it updates)
 #   5. merges a permission setup into .claude/settings.json for headless workflow runs: edits inside the project, plus
@@ -115,25 +116,55 @@ APP="$(pwd -P)"
 
 JAVA_PROJECT=$JAVA
 for f in build.gradle build.gradle.kts settings.gradle settings.gradle.kts pom.xml gradlew mvnw; do [ -e "$f" ] && JAVA_PROJECT=1; done
+# The JDK and Gradle are the project's build tools, not the framework's, so a failure here warns and carries on:
+# the rest of the setup does not need them. They are listed again at the end.
+PENDING=""
+fetch() { echo "  + curl -fL $1"; curl -fL --progress-bar "$1" -o "$2"; }
+user_jdk() {   # a Temurin 21 JDK under ~/.local, no sudo, no Homebrew; from adoptium.net over HTTPS
+  case "$(uname -m)" in arm64|aarch64) A=aarch64 ;; x86_64|amd64) A=x64 ;; *) return 1 ;; esac
+  case "$OS" in Darwin) O=mac ;; Linux) O=linux ;; *) return 1 ;; esac
+  command -v curl >/dev/null && command -v tar >/dev/null || return 1
+  T="$(mktemp -d)"; D="$HOME/.local/share/jdk-21"
+  fetch "https://api.adoptium.net/v3/binary/latest/21/ga/$O/$A/jdk/hotspot/normal/eclipse" "$T/jdk.tgz" || { rm -rf "$T"; return 1; }
+  rm -rf "$D"; mkdir -p "$D" "$HOME/.local/bin"; tar -xzf "$T/jdk.tgz" -C "$D" --strip-components=1 || { rm -rf "$T"; return 1; }
+  J="$D"; [ -d "$D/Contents/Home" ] && J="$D/Contents/Home"
+  for b in java javac jar jshell; do [ -x "$J/bin/$b" ] && ln -sf "$J/bin/$b" "$HOME/.local/bin/$b"; done
+  rm -rf "$T"; echo "  JDK installed under $D, linked into ~/.local/bin"
+}
+user_gradle() {  # the current Gradle under ~/.local, from services.gradle.org over HTTPS
+  command -v curl >/dev/null && command -v unzip >/dev/null || return 1
+  V="$(curl -fsSL https://services.gradle.org/versions/current | python3 -c 'import sys,json;print(json.load(sys.stdin)["version"])')" || return 1
+  T="$(mktemp -d)"; fetch "https://services.gradle.org/distributions/gradle-$V-bin.zip" "$T/g.zip" || { rm -rf "$T"; return 1; }
+  mkdir -p "$HOME/.local/share" "$HOME/.local/bin"; rm -rf "$HOME/.local/share/gradle-$V"
+  unzip -q "$T/g.zip" -d "$HOME/.local/share" && ln -sf "$HOME/.local/share/gradle-$V/bin/gradle" "$HOME/.local/bin/gradle"
+  rc=$?; rm -rf "$T"; [ $rc = 0 ] && echo "  Gradle $V installed under ~/.local/share, linked into ~/.local/bin"; return $rc
+}
 if [ "$JAVA_PROJECT" = 1 ]; then
   say "2b. Java toolchain"
   if java -version >/dev/null 2>&1; then
     echo "JDK found: $(java -version 2>&1 | head -1)"
+  elif [ "$PREREQS" != 1 ]; then
+    echo "No JDK found. The build needs Java 17 or newer: install one from https://adoptium.net, or rerun with --install-prereqs."
+    PENDING="$PENDING\n  - a JDK (Java 17+): https://adoptium.net, or rerun with --install-prereqs"
   else
-    missing "a JDK (Java 17 or newer)" "Install one: https://adoptium.net"
     case "$OS" in
-      Darwin) command -v brew >/dev/null || need "Homebrew (to install a JDK)" "Install it from https://brew.sh, or install a JDK from https://adoptium.net, then rerun."
-              run brew install --cask temurin ;;
-      Linux) if command -v apt-get >/dev/null; then run sudo apt-get install -y openjdk-17-jdk
-             elif command -v dnf >/dev/null; then run sudo dnf install -y java-17-openjdk-devel
-             else need "a JDK" "No apt-get or dnf found; install a JDK from https://adoptium.net."; fi ;;
-      *) need "a JDK" "--install-prereqs supports macOS and Linux only; install a JDK from https://adoptium.net." ;;
+      Darwin) if command -v brew >/dev/null; then run brew install --cask temurin || true; else echo "No Homebrew: installing a JDK for your user only."; user_jdk || true; fi ;;
+      Linux) if command -v apt-get >/dev/null; then run sudo apt-get install -y openjdk-17-jdk || true
+             elif command -v dnf >/dev/null; then run sudo dnf install -y java-17-openjdk-devel || true
+             else user_jdk || true; fi ;;
     esac
-    java -version >/dev/null 2>&1 || need "a working JDK" "The install finished but 'java' still does not run. Open a new terminal and rerun."
+    hash -r 2>/dev/null || true
+    if java -version >/dev/null 2>&1; then echo "JDK ready: $(java -version 2>&1 | head -1)"
+    else echo "Could not install a JDK automatically. Install one from https://adoptium.net, then rerun."; PENDING="$PENDING\n  - a JDK (Java 17+): the automatic install did not work; use https://adoptium.net"; fi
   fi
   if [ ! -e gradlew ] && [ ! -e mvnw ] && ! command -v gradle >/dev/null && ! command -v mvn >/dev/null; then
-    if [ "$PREREQS" = 1 ] && [ "$OS" = Darwin ] && command -v brew >/dev/null; then run brew install gradle
-    else echo "Note: no Gradle, Maven or wrapper found. The build needs one: install Gradle (macOS: brew install gradle; or https://gradle.org/install), or rerun with --install-prereqs on macOS with Homebrew."; fi
+    if [ "$PREREQS" != 1 ]; then
+      echo "No Gradle, Maven or wrapper found. The build needs one; rerun with --install-prereqs to install Gradle."
+      PENDING="$PENDING\n  - Gradle or Maven (or a ./gradlew wrapper): rerun with --install-prereqs"
+    else
+      if [ "$OS" = Darwin ] && command -v brew >/dev/null; then run brew install gradle || true; else user_gradle || true; fi
+      command -v gradle >/dev/null 2>&1 || { echo "Could not install Gradle automatically: https://gradle.org/install"; PENDING="$PENDING\n  - Gradle: https://gradle.org/install"; }
+    fi
   fi
 fi
 
@@ -271,6 +302,7 @@ if [ -n "$SPEC" ]; then
 fi
 
 say "Done"
+[ -z "$PENDING" ] || printf 'Still to do (not needed for the framework itself, but the build will not run without it):%b\n' "$PENDING"
 [ "$NEWTERM" = 1 ] && echo "Your shell profile was updated: open a NEW terminal (and restart Claude Code) before running specify or claude."
 cat <<M
 Next, in $APP:
