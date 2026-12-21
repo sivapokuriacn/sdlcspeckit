@@ -40,7 +40,7 @@ edits:
       command: speckit.analyze
       integration: "{{ inputs.integration }}"
       input:
-        args: "{{ inputs.spec }}"
+        args: "This is an unattended workflow run and nobody can answer questions. Do not ask whether to suggest or apply remediation edits; end with the report. Also save the full report to specs/<feature>/analysis.md, the only file you may write, so the reviewer can read it. Feature: {{ inputs.spec }}"
   - insert_after: implement
     step:
       id: sdlc-ac-gate-tests

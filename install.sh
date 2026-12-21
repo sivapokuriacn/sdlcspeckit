@@ -218,12 +218,24 @@ JAVA_PROJECT=0; has java && JAVA_PROJECT=1
 # the rest of the setup does not need them. They are listed again at the end.
 PENDING=""
 fetch() { echo "  + curl -fL $1"; curl -fL --progress-bar "$1" -o "$2"; }
-user_jdk() {   # a Temurin 21 JDK under ~/.local, no sudo, no Homebrew; from adoptium.net over HTTPS
+sha256_of() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi; }
+# $1 = file, $2 = the publisher's SHA-256. A missing or different value means the download is not used.
+verify_sha256() {
+  [ -n "$2" ] || { echo "  No published checksum for $(basename "$1"); not using the download."; return 1; }
+  [ "$(sha256_of "$1")" = "$2" ] || { echo "  Checksum mismatch for $(basename "$1"); not using the download."; return 1; }
+  echo "  Checksum verified (SHA-256)"
+}
+user_jdk() {   # a Temurin 21 JDK under ~/.local, no sudo, no Homebrew; from adoptium.net over HTTPS, checksum verified
   case "$(uname -m)" in arm64|aarch64) A=aarch64 ;; x86_64|amd64) A=x64 ;; *) return 1 ;; esac
   case "$OS" in Darwin) O=mac ;; Linux) O=linux ;; *) return 1 ;; esac
   command -v curl >/dev/null && command -v tar >/dev/null || return 1
   T="$(mktemp -d)"; D="$HOME/.local/share/jdk-21"
-  fetch "https://api.adoptium.net/v3/binary/latest/21/ga/$O/$A/jdk/hotspot/normal/eclipse" "$T/jdk.tgz" || { rm -rf "$T"; return 1; }
+  # the release's own download link and SHA-256, from Adoptium's API (the .tar.gz for this OS and CPU)
+  META="$(curl -fsSL "https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=$A&image_type=jdk&os=$O&vendor=eclipse" | python3 -c 'import sys,json; p=json.load(sys.stdin)[0]["binary"]["package"]; print(p["link"]); print(p["checksum"])' 2>/dev/null)" || META=""
+  JLINK="$(printf %s "$META" | sed -n 1p)"; JSUM="$(printf %s "$META" | sed -n 2p)"
+  [ -n "$JLINK" ] || { echo "  Could not get the JDK download details from adoptium.net."; rm -rf "$T"; return 1; }
+  fetch "$JLINK" "$T/jdk.tgz" || { rm -rf "$T"; return 1; }
+  verify_sha256 "$T/jdk.tgz" "$JSUM" || { rm -rf "$T"; return 1; }
   rm -rf "$D"; mkdir -p "$D" "$HOME/.local/bin"; tar -xzf "$T/jdk.tgz" -C "$D" --strip-components=1 || { rm -rf "$T"; return 1; }
   J="$D"; [ -d "$D/Contents/Home" ] && J="$D/Contents/Home"
   for b in java javac jar jshell; do [ -x "$J/bin/$b" ] && ln -sf "$J/bin/$b" "$HOME/.local/bin/$b"; done
@@ -233,6 +245,8 @@ user_gradle() {  # the current Gradle under ~/.local, from services.gradle.org o
   command -v curl >/dev/null && command -v unzip >/dev/null || return 1
   V="$(curl -fsSL https://services.gradle.org/versions/current | python3 -c 'import sys,json;print(json.load(sys.stdin)["version"])')" || return 1
   T="$(mktemp -d)"; fetch "https://services.gradle.org/distributions/gradle-$V-bin.zip" "$T/g.zip" || { rm -rf "$T"; return 1; }
+  GSUM="$(curl -fsSL "https://services.gradle.org/distributions/gradle-$V-bin.zip.sha256" | tr -d ' \n\r')" || GSUM=""
+  verify_sha256 "$T/g.zip" "$GSUM" || { rm -rf "$T"; return 1; }
   mkdir -p "$HOME/.local/share" "$HOME/.local/bin"; rm -rf "$HOME/.local/share/gradle-$V"
   unzip -q "$T/g.zip" -d "$HOME/.local/share" && ln -sf "$HOME/.local/share/gradle-$V/bin/gradle" "$HOME/.local/bin/gradle"
   rc=$?; rm -rf "$T"; [ $rc = 0 ] && echo "  Gradle $V installed under ~/.local/share, linked into ~/.local/bin"; return $rc

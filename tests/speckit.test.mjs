@@ -181,3 +181,29 @@ test('the unattended deploy step cannot look like a pending approval: it only wr
   assert.match(d, /Unattended run/);
   assert.match(d, /Commands for a person to run/);
 });
+
+test('analyze runs unattended; review reads the files build.md lists, not only the diff', () => {
+  const ov = read(join(OV, 'speckit.yml'));
+  const step = ov.slice(ov.indexOf('id: sdlc-analyze'), ov.indexOf('id: sdlc-analyze') + 700);
+  assert.match(step, /unattended workflow run/);
+  assert.match(step, /specs\/<feature>\/analysis\.md/);
+  const r = read(join(EXT, 'review.md'));
+  assert.match(r, /build\.md/);
+  assert.match(r, /whatever the diff shows/);
+  assert.match(r, /Reviewed: /);
+  assert.match(r, /could not read any of the feature's source files/);
+});
+
+test('download checksums: a missing or different SHA-256 means the JDK or Gradle download is not used', () => {
+  const sh = read(join(ROOT, 'install.sh'));
+  const fn = sh.match(/sha256_of\(\) \{[^\n]*\n/)[0] + sh.match(/verify_sha256\(\) \{[\s\S]*?\n\}\n/)[0];
+  const d = mkdtempSync(join(tmpdir(), 'sum-'));
+  writeFileSync(join(d, 'f'), 'hello\n');
+  const good = '5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03';
+  const run = (sum) => spawnSync('/bin/sh', ['-c', `${fn}\nverify_sha256 "${join(d, 'f')}" "${sum}"`], { encoding: 'utf8' });
+  assert.equal(run(good).status, 0);
+  assert.notEqual(run('0'.repeat(64)).status, 0);
+  assert.notEqual(run('').status, 0);
+  assert.match(sh, /api\.adoptium\.net\/v3\/assets\/latest\/21\/hotspot/);
+  assert.match(sh, /bin\.zip\.sha256/);
+});
