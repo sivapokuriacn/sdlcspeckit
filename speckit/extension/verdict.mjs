@@ -9,9 +9,9 @@ import { join } from 'node:path';
 import { activeFeature } from './feature.mjs';
 
 export const KINDS = {
-  'code-review': { file: 'reviews.md', section: /^##\s+code review\b/i, pass: 'APPROVE' },
-  'ux-review': { file: 'reviews.md', section: /^##\s+ux review\b/i, pass: 'APPROVE' },
-  'test-report': { file: 'test-report.md', section: null, pass: 'PASS' },
+  'code-review': { file: 'reviews.md', section: /^##\s+code review\b/i, pass: 'APPROVE', redo: '/speckit-sdlc-review' },
+  'ux-review': { file: 'reviews.md', section: /^##\s+ux review\b/i, pass: 'APPROVE', redo: '/speckit-sdlc-ux-review' },
+  'test-report': { file: 'test-report.md', section: null, pass: 'PASS', redo: '/speckit-sdlc-test' },
 };
 const VERDICT = /^\s*\**Verdict:\**\s*\**(APPROVE|REQUEST CHANGES|PASS|FAIL|UNVERIFIED)\b/i;
 
@@ -41,7 +41,7 @@ export function check({ kind, specsDir = 'specs', feature = null }) {
   if (body === null) return { ok: false, file, message: `${file} has no "${kind}" section` };
   const v = verdictOf(body);
   if (!v) return { ok: false, file, message: `${file} has no "Verdict:" line for ${kind}` };
-  if (v !== k.pass) return { ok: false, file, verdict: v, message: `${file}: verdict is ${v}, not ${k.pass}. Read it, fix what it names, then resume the workflow` };
+  if (v !== k.pass) return { ok: false, file, verdict: v, message: `${file}: verdict is ${v}, not ${k.pass}. Read it and fix what it names. Then run ${k.redo} again in Claude Code, which writes a new record (this check reads the last one), and only then resume the workflow (./sdlc.sh workflow resume <run-id>). Resuming alone repeats this check on the same record and fails again` };
   return { ok: true, file, verdict: v, message: `${file}: ${v}` };
 }
 

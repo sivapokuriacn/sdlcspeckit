@@ -207,3 +207,15 @@ test('download checksums: a missing or different SHA-256 means the JDK or Gradle
   assert.match(sh, /api\.adoptium\.net\/v3\/assets\/latest\/21\/hotspot/);
   assert.match(sh, /bin\.zip\.sha256/);
 });
+
+test('every SDLC command step in the overlays tells the agent the run is unattended', () => {
+  for (const f of readdirSync(OV)) {
+    const y = read(join(OV, f));
+    const steps = y.split(/\n\s+- insert_after:/).slice(1);
+    for (const st of steps) {
+      if (!/command: speckit\.sdlc\./.test(st) && !/id: sdlc-(clarify|analyze)/.test(st)) continue;
+      const id = st.match(/id: (\S+)/)[1];
+      assert.match(st, /unattended workflow run/, `${f}: ${id} must say the run is unattended, or it may end by asking a question nobody can answer`);
+    }
+  }
+});

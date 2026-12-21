@@ -7,7 +7,7 @@ edits:
       command: speckit.sdlc.review
       integration: "{{ inputs.integration }}"
       input:
-        args: "the fix for the reported bug"
+        args: "This is an unattended workflow run and nobody can answer questions. Do not ask questions and do not ask for approval or confirmation: decide, write your decision and its reason into your output file, and finish. Review the fix for the reported bug"
   - insert_after: test
     step:
       id: sdlc-review-verdict
@@ -19,7 +19,7 @@ edits:
       command: speckit.sdlc.test
       integration: "{{ inputs.integration }}"
       input:
-        args: "the full suite after the fix"
+        args: "This is an unattended workflow run and nobody can answer questions. Do not ask questions and do not ask for approval or confirmation: decide, write your decision and its reason into your output file, and finish. Run the full suite after the fix"
   - insert_after: test
     step:
       id: sdlc-test-verdict

@@ -77,3 +77,18 @@ test('as a CLI, verdict.mjs uses the active feature, not the newest file', () =>
   assert.equal(r.status, 0, r.stdout);
   assert.match(r.stdout, /001-a/);
 });
+
+import { mkdtempSync as _mk, mkdirSync as _md, writeFileSync as _wf } from 'node:fs';
+import { tmpdir as _td } from 'node:os';
+import { join as _j } from 'node:path';
+test('a failed verdict says which command to rerun and that resuming alone fails again', () => {
+  const d = _mk(_j(_td(), 'vd-')); _md(_j(d, 'specs/001-x'), { recursive: true });
+  _wf(_j(d, 'specs/001-x/reviews.md'), '## Code review\nVerdict: REQUEST CHANGES\n');
+  const r = check({ kind: 'code-review', specsDir: _j(d, 'specs') });
+  assert.equal(r.ok, false);
+  assert.match(r.message, /\/speckit-sdlc-review/);
+  assert.match(r.message, /resume/);
+  assert.match(r.message, /same record/);
+  _wf(_j(d, 'specs/001-x/reviews.md'), '## Code review\nVerdict: REQUEST CHANGES\n## Code review\nVerdict: APPROVE\n');
+  assert.equal(check({ kind: 'code-review', specsDir: _j(d, 'specs') }).ok, true, 'the last section counts');
+});

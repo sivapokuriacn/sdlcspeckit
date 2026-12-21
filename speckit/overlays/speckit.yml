@@ -7,7 +7,7 @@ edits:
       command: speckit.sdlc.context
       integration: "{{ inputs.integration }}"
       input:
-        args: "{{ inputs.spec }}"
+        args: "This is an unattended workflow run and nobody can answer questions. Do not ask questions and do not ask for approval or confirmation: decide, write your decision and its reason into your output file, and finish. Feature: {{ inputs.spec }}"
   - insert_after: specify
     step:
       id: sdlc-clarify
@@ -21,14 +21,14 @@ edits:
       command: speckit.sdlc.ux-design
       integration: "{{ inputs.integration }}"
       input:
-        args: "{{ inputs.spec }}"
+        args: "This is an unattended workflow run and nobody can answer questions. Do not ask questions and do not ask for approval or confirmation: decide, write your decision and its reason into your output file, and finish. Feature: {{ inputs.spec }}"
   - insert_after: plan
     step:
       id: sdlc-threats
       command: speckit.sdlc.threats
       integration: "{{ inputs.integration }}"
       input:
-        args: "{{ inputs.spec }}"
+        args: "This is an unattended workflow run and nobody can answer questions. Do not ask questions and do not ask for approval or confirmation: decide, write your decision and its reason into your output file, and finish. Feature: {{ inputs.spec }}"
   - insert_after: tasks
     step:
       id: sdlc-ac-gate-tasks
@@ -52,7 +52,7 @@ edits:
       command: speckit.sdlc.review
       integration: "{{ inputs.integration }}"
       input:
-        args: "{{ inputs.spec }}"
+        args: "This is an unattended workflow run and nobody can answer questions. Do not ask questions and do not ask for approval or confirmation: decide, write your decision and its reason into your output file, and finish. Feature: {{ inputs.spec }}"
   - insert_after: implement
     step:
       id: sdlc-review-verdict
@@ -64,7 +64,7 @@ edits:
       command: speckit.sdlc.ux-review
       integration: "{{ inputs.integration }}"
       input:
-        args: "{{ inputs.spec }}"
+        args: "This is an unattended workflow run and nobody can answer questions. Do not ask questions and do not ask for approval or confirmation: decide, write your decision and its reason into your output file, and finish. Feature: {{ inputs.spec }}"
   - insert_after: implement
     step:
       id: sdlc-ux-verdict
@@ -76,7 +76,7 @@ edits:
       command: speckit.sdlc.test
       integration: "{{ inputs.integration }}"
       input:
-        args: "the full suite for: {{ inputs.spec }}"
+        args: "This is an unattended workflow run and nobody can answer questions. Do not ask questions and do not ask for approval or confirmation: decide, write your decision and its reason into your output file, and finish. Run the full suite for: {{ inputs.spec }}"
   - insert_after: implement
     step:
       id: sdlc-test-verdict
