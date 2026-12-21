@@ -92,3 +92,15 @@ test('a failed verdict says which command to rerun and that resuming alone fails
   _wf(_j(d, 'specs/001-x/reviews.md'), '## Code review\nVerdict: REQUEST CHANGES\n## Code review\nVerdict: APPROVE\n');
   assert.equal(check({ kind: 'code-review', specsDir: _j(d, 'specs') }).ok, true, 'the last section counts');
 });
+
+test('smoke is a verdict kind: PASS (nothing to start) passes, FAIL and UNVERIFIED stop', () => {
+  const d = _mk(_j(_td(), 'sm-')); _md(_j(d, 'specs/001-x'), { recursive: true });
+  const w = (t) => _wf(_j(d, 'specs/001-x/smoke.md'), t);
+  w('Verdict: PASS\n'); assert.equal(check({ kind: 'smoke', specsDir: _j(d, 'specs') }).ok, true);
+  w('Verdict: PASS (nothing to start)\n'); assert.equal(check({ kind: 'smoke', specsDir: _j(d, 'specs') }).ok, true);
+  w('Verdict: FAIL\n'); const f = check({ kind: 'smoke', specsDir: _j(d, 'specs') }); assert.equal(f.ok, false); assert.match(f.message, /speckit-sdlc-smoke/);
+  w('Verdict: UNVERIFIED (could not start)\n'); assert.equal(check({ kind: 'smoke', specsDir: _j(d, 'specs') }).ok, false);
+  assert.equal(check({ kind: 'smoke', specsDir: _j(d, 'specs'), allowUnverified: true }).ok, true, 'smoke may be UNVERIFIED without stopping the run');
+  w('Verdict: FAIL\n'); assert.equal(check({ kind: 'smoke', specsDir: _j(d, 'specs'), allowUnverified: true }).ok, false, 'FAIL always stops');
+  _wf(_j(d, 'specs/001-x/reviews.md'), '## Code review\nVerdict: UNVERIFIED\n'); assert.equal(check({ kind: 'code-review', specsDir: _j(d, 'specs') }).ok, false);
+});

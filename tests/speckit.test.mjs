@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, existsSync, writeFil
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const EXT = join(ROOT, 'speckit/extension');
@@ -88,6 +88,7 @@ case "$*" in
  *sdlc-ux-review*) printf '## UX review\\nVerdict: APPROVE (no screens)\\n' >> $F/reviews.md;;
  *sdlc-review*) printf '## Code review\\nVerdict: APPROVE\\n' >> $F/reviews.md;;
  *sdlc-test*) printf 'Verdict: PASS\\n' > $F/test-report.md;;
+ *sdlc-smoke*) printf 'Verdict: PASS\\n' > $F/smoke.md;;
 esac
 echo '{"result":"ok"}'
 `, { mode: 0o755 });
@@ -99,7 +100,7 @@ test('composed speckit workflow runs every step in order and pauses at the deplo
   const { sh } = installed();
   const r = sh(RUN, { PATH: `${stub(true)}:${process.env.PATH}` });
   const steps = [...r.stdout.matchAll(/\[([a-z-]+)\]/g)].map((m) => m[1]);
-  assert.deepEqual(steps, ['specify', 'sdlc-context', 'sdlc-clarify', 'review-spec', 'plan', 'sdlc-ux-design', 'sdlc-threats', 'review-plan', 'tasks', 'sdlc-ac-gate-tasks', 'sdlc-analyze', 'implement', 'sdlc-ac-gate-tests', 'sdlc-review', 'sdlc-review-verdict', 'sdlc-ux-review', 'sdlc-ux-verdict', 'sdlc-test', 'sdlc-test-verdict', 'sdlc-approve-deploy']);
+  assert.deepEqual(steps, ['specify', 'sdlc-context', 'sdlc-clarify', 'review-spec', 'plan', 'sdlc-ux-design', 'sdlc-threats', 'review-plan', 'tasks', 'sdlc-ac-gate-tasks', 'sdlc-analyze', 'implement', 'sdlc-ac-gate-tests', 'sdlc-review', 'sdlc-review-verdict', 'sdlc-ux-review', 'sdlc-ux-verdict', 'sdlc-test', 'sdlc-test-verdict', 'sdlc-smoke', 'sdlc-smoke-verdict', 'sdlc-approve-deploy']);
   assert.match(r.stdout, /Status: paused/);
 });
 test('composed speckit workflow stops when an acceptance criterion has no Playwright test (stub claude)', { skip: !SPECIFY && 'specify not installed' }, () => {
@@ -227,4 +228,36 @@ test('review, UX review and test end their visible reply with what to do after a
     assert.match(c, /sdlc\.sh workflow resume/, f);
     assert.match(c, /verdict\.mjs --kind/, f);
   }
+});
+
+test('smoke step: starts the real app, stops only what it started, records how to run it, and is a hard stop', () => {
+  const c = read(join(EXT, 'smoke.md'));
+  assert.match(c, /never kill any other process/i);
+  assert.match(c, /Never use a fixed sleep/);
+  assert.match(c, /Run it yourself/);
+  assert.match(c, /Verdict: PASS \(nothing to start\)/);
+  const ov = read(join(OV, 'speckit.yml'));
+  assert.ok(ov.indexOf('id: sdlc-smoke-verdict') < ov.indexOf('id: sdlc-approve-deploy'), 'smoke must run before the deploy gate');
+  assert.match(ov, /verdict\.mjs --kind smoke --allow-unverified/);
+  assert.match(c, /\.specify\/smoke\/app\.log/);
+  assert.match(c, /kill -0/);
+  assert.doesNotMatch(read(join(ROOT, 'install.sh')), /Bash\(curl:\*\)/, 'curl is refused in unattended runs whatever the allow list says');
+  assert.match(read(join(EXT, 'deploy.md')), /smoke\.md/);
+});
+
+test('http-check.mjs reads a local server, waits for it to come up, and refuses other hosts', async () => {
+  const { createServer } = await import('node:http');
+  const srv = createServer((req, res) => { res.statusCode = req.method === 'POST' ? 405 : 200; res.setHeader('content-type', 'application/json'); res.end('{"message":"Hello"}'); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = srv.address().port, script = join(EXT, 'http-check.mjs');
+  const run = (args) => new Promise((resolve) => { const c = spawn(process.execPath, [script, ...args], { encoding: 'utf8' }); let o = ''; c.stdout.on('data', (d) => (o += d)); c.stderr.on('data', (d) => (o += d)); c.on('close', (code) => resolve({ code, o })); });
+  const ok = await run([`http://127.0.0.1:${port}/hello`]);
+  assert.equal(ok.code, 0); assert.match(ok.o, /^200 application\/json \{"message":"Hello"\}/);
+  assert.match((await run([`http://127.0.0.1:${port}/hello`, '--method', 'POST'])).o, /^405 /);
+  const ext = await run(['http://example.com/']); assert.equal(ext.code, 2); assert.match(ext.o, /only talks to the local machine|refusing/);
+  const dead = srv.address().port; srv.close();
+  const t0 = Date.now(); const none = await run([`http://127.0.0.1:${dead}/`, '--wait', '2']);
+  assert.equal(none.code, 1); assert.match(none.o, /NO RESPONSE/); assert.ok(Date.now() - t0 >= 1500, 'it waited');
+  assert.match(read(join(EXT, 'smoke.md')), /http-check\.mjs/);
+  assert.doesNotMatch(read(join(EXT, 'smoke.md')), /`curl -s/);
 });

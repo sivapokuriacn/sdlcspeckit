@@ -369,7 +369,7 @@ perm = d.setdefault("permissions", {})
 perm.setdefault("defaultMode", "acceptEdits")
 want = ["Read", "Glob", "Grep",
   "Bash(node:*)", "Bash(npm:*)", "Bash(npx:*)", "Bash(mkdir:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(sed:*)",
-  "Bash(git:*)", "Bash(bash:*)", "Bash(.specify/scripts/bash/*)", "Bash(lsof:*)", "Bash(kill:*)",
+  "Bash(git:*)", "Bash(bash:*)", "Bash(.specify/scripts/bash/*)", "Bash(lsof:*)", "Bash(kill:*)", "Bash(nc:*)", "Bash(nohup:*)",
   "Bash(java:*)", "Bash(javac:*)", "Bash(gradle:*)", "Bash(./gradlew:*)", "Bash(mvn:*)", "Bash(./mvnw:*)",
   "Bash(python3:*)", "Bash(pytest:*)"]
 allow = perm.setdefault("allow", [])
@@ -438,6 +438,7 @@ PY
 # Example: /Users/you/Documents/team-conventions.md
 # A path outside this project may also need to be allowed in .claude/settings.local.json (permissions.additionalDirectories).
 G
+grep -qs '.specify/smoke/' .gitignore 2>/dev/null || printf '\n# sdlc: smoke-test app log\n.specify/smoke/\n' >> .gitignore
 grep -qs 'local-guides.txt' .gitignore 2>/dev/null || printf '\n# sdlc: developer-specific guide paths\n.specify/local-guides.txt\n' >> .gitignore
 
 # Organization rules: the constitution (only while it is still Spec Kit's empty template, so yours is never overwritten)

@@ -84,6 +84,18 @@ edits:
       run: "node .specify/extensions/sdlc/verdict.mjs --kind test-report"
   - insert_after: implement
     step:
+      id: sdlc-smoke
+      command: speckit.sdlc.smoke
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "This is an unattended workflow run and nobody can answer questions. Do not ask questions and do not ask for approval or confirmation: decide, write your decision and its reason into your output file, and finish. Start the built app for: {{ inputs.spec }}"
+  - insert_after: implement
+    step:
+      id: sdlc-smoke-verdict
+      type: shell
+      run: "node .specify/extensions/sdlc/verdict.mjs --kind smoke --allow-unverified"
+  - insert_after: implement
+    step:
       id: sdlc-approve-deploy
       type: gate
       message: "Approve preparing the deployment notes. The next step only writes specs/<feature>/deploy.md. It never commits, pushes, merges or deploys; a person runs the commands it lists."
