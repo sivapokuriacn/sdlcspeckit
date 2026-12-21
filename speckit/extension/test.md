@@ -18,3 +18,7 @@ Act as a QA engineer. Report only what you ran and saw, with the command and its
 - If the app, backend or browser cannot run, write UNVERIFIED for those checks. Never claim a pass you did not see.
 
 Write `specs/<feature>/test-report.md`. The first line is exactly `Verdict: PASS`, `Verdict: FAIL` or `Verdict: UNVERIFIED` (with the reason). Then, per AC ID: the result, command, and trace or report paths (and screenshot paths for a UI), and any flaky or UNVERIFIED items.
+
+The workflow shows only your final reply (a failed check prints just "exit code 1"). So if the verdict is FAIL or UNVERIFIED, end your final reply with these two lines, filled in:
+`The workflow will stop at the verdict check.`
+`To continue: fix what is listed above, run /speckit-sdlc-test again in Claude Code, check it with node .specify/extensions/sdlc/verdict.mjs --kind test-report, and only then run ./sdlc.sh workflow resume <run-id>.`

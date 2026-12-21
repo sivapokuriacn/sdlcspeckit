@@ -219,3 +219,12 @@ test('every SDLC command step in the overlays tells the agent the run is unatten
     }
   }
 });
+
+test('review, UX review and test end their visible reply with what to do after a failed verdict', () => {
+  for (const [f, redo] of [['review', '/speckit-sdlc-review'], ['ux-review', '/speckit-sdlc-ux-review'], ['test', '/speckit-sdlc-test']]) {
+    const c = read(join(EXT, `${f}.md`));
+    assert.ok(c.includes(redo), f);
+    assert.match(c, /sdlc\.sh workflow resume/, f);
+    assert.match(c, /verdict\.mjs --kind/, f);
+  }
+});
