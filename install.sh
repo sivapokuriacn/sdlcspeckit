@@ -356,7 +356,13 @@ specify extension add --dev "$HERE/speckit/extension"
 [ -d .specify/presets/sdlc ] && specify preset remove sdlc
 specify preset add --dev "$HERE/speckit/preset"
 [ -f .specify/workflows/overlays/speckit/sdlc-speckit.yml ] && specify workflow overlay remove speckit sdlc-speckit
-specify workflow overlay add "$HERE/speckit/overlays/speckit.yml"
+# The deploy gate takes its verdict from a workflow input, which Spec Kit needs declared in the base workflow (an overlay cannot).
+OVL="$HERE/speckit/overlays/speckit.yml"
+if ! node "$HERE/speckit/org/declare-verdict-input.mjs" .; then
+  echo "The deploy gate will need a terminal (the verdict input could not be declared); installing the overlay without it."
+  OVL="$(mktemp -d)/speckit.yml"; grep -v 'verdict_input: sdlc_approve_deploy_verdict' "$HERE/speckit/overlays/speckit.yml" > "$OVL"
+fi
+specify workflow overlay add "$OVL"
 [ -f .specify/workflows/overlays/bugfix/sdlc-bugfix.yml ] && specify workflow overlay remove bugfix sdlc-bugfix
 specify workflow overlay add "$HERE/speckit/overlays/bugfix.yml"
 
@@ -598,7 +604,7 @@ if [ -n "$SPEC" ]; then
     claude -p "/speckit-constitution Project: $SPEC. Keep principles short." </dev/null && touch .specify/.constitution-done
   }
   specify workflow run speckit -i integration=claude -i spec="$SPEC"
-  echo "If the run paused at a gate: ./sdlc.sh workflow resume <run-id> -i speckit_review_spec_verdict=approve   (or speckit_review_plan_verdict)"
+  echo "If the run paused at a gate: ./sdlc.sh workflow resume <run-id> -i speckit_review_spec_verdict=approve   (or speckit_review_plan_verdict, or sdlc_approve_deploy_verdict for the deploy-notes gate)"
   exit 0
 fi
 

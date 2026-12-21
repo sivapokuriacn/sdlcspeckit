@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, existsSync, writeFil
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const EXT = join(ROOT, 'speckit/extension');
@@ -53,6 +53,7 @@ function installed() {
   ok(['extension', 'add', 'bug']);
   ok(['extension', 'add', '--dev', EXT]);
   ok(['preset', 'add', '--dev', PRE]);
+  assert.match(execFileSync(process.execPath, [join(ROOT, 'speckit/org/declare-verdict-input.mjs'), d], { encoding: 'utf8' }), /Declared/);
   for (const f of readdirSync(OV)) ok(['workflow', 'overlay', 'add', join(OV, f)]);
   return { d, sh, ok };
 }
@@ -103,6 +104,28 @@ test('composed speckit workflow runs every step in order and pauses at the deplo
   assert.deepEqual(steps, ['specify', 'sdlc-context', 'sdlc-clarify', 'review-spec', 'plan', 'sdlc-ux-design', 'sdlc-threats', 'review-plan', 'tasks', 'sdlc-ac-gate-tasks', 'sdlc-analyze', 'implement', 'sdlc-ac-gate-tests', 'sdlc-review', 'sdlc-review-verdict', 'sdlc-ux-review', 'sdlc-ux-verdict', 'sdlc-test', 'sdlc-test-verdict', 'sdlc-smoke', 'sdlc-smoke-verdict', 'sdlc-approve-deploy']);
   assert.match(r.stdout, /Status: paused/);
 });
+test('the deploy gate is approved with -i sdlc_approve_deploy_verdict=approve, and without it still waits (stub claude)', { skip: !SPECIFY && 'specify not installed' }, () => {
+  const { sh } = installed();
+  const env = { PATH: `${stub(true)}:${process.env.PATH}` };
+  const r = sh([...RUN, '-i', 'sdlc_approve_deploy_verdict=approve'], env);
+  assert.match(r.stdout, /\[sdlc-approve-deploy\][\s\S]*\[sdlc-deploy\]/);
+  assert.match(r.stdout, /Status: completed/);
+  const w = sh(RUN, env);
+  assert.match(w.stdout, /Status: paused/); assert.doesNotMatch(w.stdout, /\[sdlc-deploy\]/);
+});
+test('declaring the verdict input is idempotent and says so when Spec Kit changed shape', () => {
+  const d = mkdtempSync(join(tmpdir(), 'dv-')); const f = join(d, '.specify/workflows/speckit/workflow.yml');
+  mkdirSync(dirname(f), { recursive: true });
+  const run = () => spawnSync(process.execPath, [join(ROOT, 'speckit/org/declare-verdict-input.mjs'), d], { encoding: 'utf8' });
+  assert.equal(run().status, 1);                                   // no workflow
+  writeFileSync(f, 'inputs:\n  other:\n    type: string\n');
+  assert.equal(run().status, 1);                                   // anchor gone
+  writeFileSync(f, 'inputs:\n  speckit_review_plan_verdict:\n    type: string\n    default: ""\nsteps: []\n');
+  assert.equal(run().status, 0); const once = read(f);
+  assert.match(once, /sdlc_approve_deploy_verdict:\n    type: string\n    default: ""\nsteps/);
+  assert.equal(run().status, 0); assert.equal(read(f), once);      // second run changes nothing
+});
+
 test('composed speckit workflow stops when an acceptance criterion has no Playwright test (stub claude)', { skip: !SPECIFY && 'specify not installed' }, () => {
   const { sh } = installed();
   const r = sh(RUN, { PATH: `${stub(false)}:${process.env.PATH}` });

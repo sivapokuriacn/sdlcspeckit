@@ -98,6 +98,7 @@ edits:
     step:
       id: sdlc-approve-deploy
       type: gate
+      verdict_input: sdlc_approve_deploy_verdict
       message: "Approve preparing the deployment notes. The next step only writes specs/<feature>/deploy.md. It never commits, pushes, merges or deploys; a person runs the commands it lists. Whether and where the cloud pipeline deploys is set in deploy/deploy.conf (node .specify/extensions/sdlc/deploy-config.mjs --deploy no)."
       options:
         - approve
