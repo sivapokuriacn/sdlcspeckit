@@ -3,6 +3,13 @@ extends: speckit
 edits:
   - insert_after: specify
     step:
+      id: sdlc-context
+      command: speckit.sdlc.context
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "{{ inputs.spec }}"
+  - insert_after: specify
+    step:
       id: sdlc-clarify
       command: speckit.clarify
       integration: "{{ inputs.integration }}"

@@ -15,3 +15,8 @@
 If the feature has a web UI, also:
 - Test it in a browser with Playwright. Start the app on a dedicated port with `reuseExistingServer: false`; reusing a server can run the suite against a different app.
 - For any screen, save Playwright screenshots at 390px and 1280px wide under `specs/<feature>/screenshots/`.
+
+## SDLC rule: organization rules
+
+- Before writing code, read `.specify/memory/constitution.md` and every file in `.specify/rules/` (if that folder exists). Follow them.
+- If a rule conflicts with the spec or the plan, stop and report the conflict in `specs/<feature>/build.md`. Do not pick one silently.

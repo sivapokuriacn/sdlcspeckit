@@ -1,7 +1,7 @@
 #!/bin/sh
 # One script to bring the SDLC framework into a project folder.
 #
-# Usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,python,dotnet,go] [--spec "what to build"] [npm-package ...]
+# Usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,react,python] [--mcp atlassian,sharepoint] [--spec "what to build"] [npm-package ...]
 #   ./install.sh ~/work/todo --install-prereqs
 #   ./install.sh ~/work/hello-api --install-prereqs --stack java
 #   ./install.sh ~/work/todo --install-prereqs --spec "A todo app: add, finish and delete todos"
@@ -18,12 +18,15 @@
 #        Java    JDK 17+ and Gradle or Maven (Homebrew, apt or dnf; else a user-level Temurin 21 and Gradle download)
 #        Node    npm, Playwright and the Chromium browser, plus any npm packages you list
 #        Python  python3 with venv and pip
-#        .NET, Go   checked only; the script tells you where to get them
 #      A failure here only warns; the rest of the setup carries on, and leftovers are listed at the end.
 #   3. adds Spec Kit's bugfix workflow and bug extension
 #   4. installs OUR extension, preset and overlays (a rerun removes and re-adds them, so it updates)
+#   5b. asks which organization sources (Jira, Confluence, SharePoint) features should read, writes .mcp.json (no secrets: tokens
+#      come from environment variables) and seeds .specify/guides.md; --mcp atlassian,sharepoint|none skips the question
 #   5. merges a permission setup into .claude/settings.json for headless workflow runs: edits inside the project, plus
 #      an explicit command list (node, npm, git, java, gradle, mvn, python3, ...); your existing settings are kept
+#      Also seeds .specify/memory/constitution.md from speckit/org/ (only while it is still Spec Kit's empty template)
+#      and copies the chosen stack's rules from speckit/org/rules/ to .specify/rules/ (refreshed on every run)
 #   6. installs the Node tooling if the stack includes Node (--no-playwright skips Playwright). Leftover package.json /
 #      package-lock.json / node_modules that an older version of this script created in a non-Node project are removed,
 #      only when they match exactly what it generated.
@@ -59,10 +62,10 @@ if [ -z "$INSTALL_SH_UPDATED" ] && [ "$PROJECT_MODE" = 0 ] && [ -d "$HERE/.git" 
 fi
 
 if [ "$PROJECT_MODE" = 1 ]; then APP="$HERE"
-else APP="${1:?usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,python,dotnet,go] [--spec \"what to build\"] [npm-package ...]}"; shift; fi
-SPEC=""; PKGS=""; PREREQS=0; PW=auto; STACKS=""; EXPLICIT=0; ASK=0
+else APP="${1:?usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,react,python] [--spec \"what to build\"] [npm-package ...]}"; shift; fi
+SPEC=""; PKGS=""; PREREQS=0; MCP=""; MCP_EXPLICIT=0; PW=auto; STACKS=""; EXPLICIT=0; ASK=0
 while [ $# -gt 0 ]; do
-  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; --ask-stack) ASK=1; shift ;; --playwright) PW=yes; EXPLICIT=1; STACKS="$STACKS node"; shift ;; --java) EXPLICIT=1; STACKS="$STACKS java"; shift ;; --stack) EXPLICIT=1; STACKS="$STACKS $(printf %s "${2:?--stack needs a list, for example java,node}" | tr ',' ' ')"; shift 2 ;; --no-playwright) PW=no; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
+  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; --mcp) MCP_EXPLICIT=1; MCP="$(printf %s "${2:?--mcp needs a list: atlassian,sharepoint or none}" | tr ',' ' ')"; shift 2 ;; --ask-stack) ASK=1; shift ;; --playwright) PW=yes; EXPLICIT=1; STACKS="$STACKS node"; shift ;; --java) EXPLICIT=1; STACKS="$STACKS java"; shift ;; --stack) EXPLICIT=1; STACKS="$STACKS $(printf %s "${2:?--stack needs a list, for example java,node}" | tr ',' ' ')"; shift 2 ;; --no-playwright) PW=no; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
 done
 SPECIFY_VERSION="${SPECIFY_VERSION:-1.5.1}"   # the version this framework was tested with
 say() { printf '\n== %s\n' "$*"; }
@@ -144,8 +147,7 @@ PY
 if [ -f package.json ] && ! has node && [ "$PW" != yes ]; then
   NONNODE=0
   for f in build.gradle build.gradle.kts pom.xml pyproject.toml requirements.txt go.mod Cargo.toml Gemfile; do [ -e "$f" ] && NONNODE=1; done
-  ls ./*.csproj >/dev/null 2>&1 && NONNODE=1
-  if [ "$NONNODE" = 1 ] && is_stray_node_files; then
+    if [ "$NONNODE" = 1 ] && is_stray_node_files; then
     echo "Removing leftover Node files an older install.sh created in this non-Node project: package.json, package-lock.json, node_modules"
     rm -rf node_modules package-lock.json package.json
   fi
@@ -159,9 +161,8 @@ else
   [ -z "$PKGS" ] || add_stack node
   for f in build.gradle build.gradle.kts settings.gradle settings.gradle.kts pom.xml gradlew mvnw; do [ -e "$f" ] && add_stack java; done
   [ -f package.json ] && add_stack node
+  [ -f package.json ] && grep -q '"react"' package.json && add_stack react
   for f in pyproject.toml requirements.txt setup.py Pipfile; do [ -e "$f" ] && add_stack python; done
-  ls ./*.csproj ./*.sln >/dev/null 2>&1 && add_stack dotnet
-  [ -f go.mod ] && add_stack go
   [ -z "$(echo $STACKS)" ] || STACK_SRC="the project's files"
   if [ -t 0 ]; then
     n() { has "$1" && printf '*' || printf ' '; }
@@ -169,28 +170,29 @@ else
     echo "  1) [$(n java)] Java (Spring Boot, Gradle or Maven)"
     echo "  2) [$(n node)] Node / TypeScript web app (npm, Playwright browser tests)"
     echo "  3) [$(n python)] Python"
-    echo "  4) [$(n dotnet)] .NET"
-    echo "  5) [$(n go)] Go"
-    echo "  6) Other or not sure (framework only; tools for your stack are up to you)"
+    echo "  4) [$(n react)] React web app (also needs Node)"
+    echo "  5) Other or not sure (framework only; tools for your stack are up to you)"
     if [ -n "$(echo $STACKS)" ]; then
-      echo "  [*] = suggested from the project's files. Press Enter to accept it, or type numbers to choose (6 for none)."
+      echo "  [*] = suggested from the project's files. Press Enter to accept it, or type numbers to choose (5 for none)."
     else
-      echo "  Type numbers separated by spaces (for example \"1 2\"), or 6 for none."
+      echo "  Type numbers separated by spaces (for example \"1 2\"), or 5 for none."
     fi
     printf 'Your choice: '; read -r ans
     if [ -n "$ans" ]; then
       STACKS=""
-      for k in $ans; do case "$k" in 1) add_stack java ;; 2) add_stack node ;; 3) add_stack python ;; 4) add_stack dotnet ;; 5) add_stack go ;; esac; done
+      for k in $ans; do case "$k" in 1) add_stack java ;; 2) add_stack node ;; 3) add_stack python ;; 4) add_stack react ;; esac; done
     fi
     STACK_SRC="your answer"; SAVE=1
   fi
 fi
+has react && add_stack node           # a React app is a Node app
+for x in $STACKS; do case "$x" in java|node|react|python) ;; *) echo "Ignoring unsupported stack \"$x\" (supported: java, node, react, python)."; STACKS="$(echo " $STACKS " | sed "s/ $x / /g")" ;; esac; done
 STACKS="$(echo $STACKS)"
 if [ -n "$STACKS" ]; then
   echo "Stack: $STACKS (from $STACK_SRC)"
   [ "$SAVE" = 1 ] && echo "$STACKS" > .specify/sdlc-stack
 else
-  echo "No stack chosen: only the framework is set up. To add a stack's tools later, rerun with --stack java,node,python,dotnet,go (or --ask-stack in a terminal)."
+  echo "No stack chosen: only the framework is set up. To add a stack's tools later, rerun with --stack java,node,react,python (or --ask-stack in a terminal)."
   [ "$SAVE" = 1 ] && : > .specify/sdlc-stack
 fi
 
@@ -278,16 +280,6 @@ if has python; then
   fi
   python3 -m venv --help >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1 || { echo "python3 still lacks venv or pip."; PENDING="$PENDING\n  - Python with venv and pip: https://www.python.org/downloads/"; }
 fi
-if has dotnet; then
-  say "2d. .NET"
-  if command -v dotnet >/dev/null 2>&1; then echo ".NET found: $(dotnet --version 2>&1 | head -1)"
-  else echo "No .NET SDK found. Install it from https://dotnet.microsoft.com/download (the script does not install it)."; PENDING="$PENDING\n  - .NET SDK: https://dotnet.microsoft.com/download"; fi
-fi
-if has go; then
-  say "2e. Go"
-  if command -v go >/dev/null 2>&1; then echo "Go found: $(go version 2>&1 | head -1)"
-  else echo "No Go found. Install it from https://go.dev/dl/ (the script does not install it)."; PENDING="$PENDING\n  - Go: https://go.dev/dl/"; fi
-fi
 
 if [ "$PROJECT_MODE" = 1 ]; then
   say "3-5. Framework files"; echo "Already in this repo (.specify/, .claude/); not touched. The framework owner updates them."
@@ -322,7 +314,7 @@ want = ["Read", "Glob", "Grep",
   "Bash(node:*)", "Bash(npm:*)", "Bash(npx:*)", "Bash(mkdir:*)", "Bash(ls:*)", "Bash(cat:*)", "Bash(sed:*)",
   "Bash(git:*)", "Bash(bash:*)", "Bash(.specify/scripts/bash/*)", "Bash(lsof:*)", "Bash(kill:*)",
   "Bash(java:*)", "Bash(javac:*)", "Bash(gradle:*)", "Bash(./gradlew:*)", "Bash(mvn:*)", "Bash(./mvnw:*)",
-  "Bash(python3:*)", "Bash(pytest:*)", "Bash(dotnet:*)", "Bash(go:*)"]
+  "Bash(python3:*)", "Bash(pytest:*)"]
 allow = perm.setdefault("allow", [])
 added = [x for x in want if x not in allow]
 allow.extend(added)
@@ -330,6 +322,80 @@ json.dump(d, open(p, "w"), indent=2); open(p, "a").write("\n")
 print("Updated .claude/settings.json: defaultMode %s, %d command rules added (existing rules kept)" % (perm["defaultMode"], len(added)))
 PY
 
+# ---- organization sources (Jira, Confluence, SharePoint) pulled into each feature as context ----
+MCP_SRC=""
+if [ "$MCP_EXPLICIT" = 1 ]; then MCP_SRC="your options"
+elif [ -f .specify/sdlc-mcp ] && [ "$ASK" != 1 ]; then MCP="$(cat .specify/sdlc-mcp)"; MCP_SRC="your earlier answer (.specify/sdlc-mcp; --ask-stack to change it)"
+elif [ -t 0 ]; then
+  [ -f .mcp.json ] && grep -q '"atlassian"' .mcp.json && MCP="$MCP atlassian"
+  [ -f .mcp.json ] && grep -q '"sharepoint"' .mcp.json && MCP="$MCP sharepoint"
+  m() { case " $MCP " in *" $1 "*) printf '*' ;; *) printf ' ' ;; esac; }
+  echo "Which organization sources should features read (through MCP servers)?"
+  echo "  1) [$(m atlassian)] Jira and Confluence (Atlassian)"
+  echo "  2) [$(m sharepoint)] SharePoint"
+  echo "  3) None (local guides still work)"
+  printf 'Your choice (numbers, Enter keeps the marked ones): '; read -r ans
+  if [ -n "$ans" ]; then MCP=""; for k in $ans; do case "$k" in 1) MCP="$MCP atlassian" ;; 2) MCP="$MCP sharepoint" ;; esac; done; fi
+  MCP_SRC="your answer"; echo "$(echo $MCP)" > .specify/sdlc-mcp
+fi
+MCP="$(echo $MCP | sed 's/none//')"; MCP="$(echo $MCP)"
+[ "$MCP_EXPLICIT" = 1 ] && echo "$MCP" > .specify/sdlc-mcp
+echo "Organization sources: ${MCP:-none}${MCP_SRC:+ (from $MCP_SRC)}"
+MCP="$MCP" HERE="$HERE" python3 - <<'PY'
+import json, os
+chosen = os.environ["MCP"].split()
+managed = ["atlassian", "sharepoint"]
+here = os.environ["HERE"]
+def load(p):
+    try: return json.load(open(p))
+    except Exception: return {}
+# .mcp.json: our servers are managed (rewritten each run); any other server in the file is left alone. No tokens here:
+# each server reads its credential from an environment variable.
+m = load(".mcp.json"); servers = m.setdefault("mcpServers", {})
+for n in managed:
+    if n in chosen: servers[n] = json.load(open(os.path.join(here, "speckit", "org", "mcp", n + ".json")))
+    else: servers.pop(n, None)
+if servers:
+    json.dump(m, open(".mcp.json", "w"), indent=2); open(".mcp.json", "a").write("\n")
+elif os.path.exists(".mcp.json") and not [k for k in m if k != "mcpServers"]:
+    os.remove(".mcp.json")
+# .claude/settings.json: approve exactly our servers (a project server is otherwise pending approval) and allow their tools
+sp = ".claude/settings.json"; d = load(sp)
+perm = d.setdefault("permissions", {}); allow = perm.setdefault("allow", [])
+enabled = d.setdefault("enabledMcpjsonServers", [])
+for n in managed:
+    rule = "mcp__" + n
+    if n in chosen:
+        if rule not in allow: allow.append(rule)
+        if n not in enabled: enabled.append(n)
+    else:
+        if rule in allow: allow.remove(rule)
+        if n in enabled: enabled.remove(n)
+if not enabled: d.pop("enabledMcpjsonServers")
+json.dump(d, open(sp, "w"), indent=2); open(sp, "a").write("\n")
+PY
+# Guides: org guides are committed (seeded once, then yours); a developer's own guide paths stay on their machine.
+[ -f .specify/guides.md ] || { cp "$HERE/speckit/org/guides.md" .specify/guides.md; echo "Seeded .specify/guides.md: list your organization's Confluence, SharePoint and Jira sources there."; }
+[ -f .specify/local-guides.txt ] || cat > .specify/local-guides.txt <<'G'
+# Your own guides, one file or folder path per line (not committed; paths differ per machine). Lines starting with # are comments.
+# Example: /Users/you/Documents/team-conventions.md
+# A path outside this project may also need to be allowed in .claude/settings.local.json (permissions.additionalDirectories).
+G
+grep -qs 'local-guides.txt' .gitignore 2>/dev/null || printf '\n# sdlc: developer-specific guide paths\n.specify/local-guides.txt\n' >> .gitignore
+
+# Organization rules: the constitution (only while it is still Spec Kit's empty template, so yours is never overwritten)
+# and one rules file per chosen stack. Both come from this framework's speckit/org (constitution.md, rules/); edit them there.
+if [ -f "$HERE/speckit/org/constitution.md" ] && { [ ! -f .specify/memory/constitution.md ] || grep -q '\[PROJECT_NAME\]' .specify/memory/constitution.md; }; then
+  mkdir -p .specify/memory && cp "$HERE/speckit/org/constitution.md" .specify/memory/constitution.md && touch .specify/.constitution-done
+  echo "Seeded .specify/memory/constitution.md from the organization constitution."
+fi
+mkdir -p .specify/rules
+for f in "$HERE"/speckit/org/rules/*.md; do
+  r="$(basename "$f" .md)"
+  if has "$r"; then cp "$f" ".specify/rules/$r.md"; echo "Rules for $r: .specify/rules/$r.md"
+  else rm -f ".specify/rules/$r.md"; fi
+done
+rmdir .specify/rules 2>/dev/null || true
 # Commit .specify/ and .claude/ so a clone has the framework; keep per-machine run state and personal settings out.
 touch .gitignore
 grep -qs 'sdlc: machine-local' .gitignore && ! grep -qs 'sdlc-dev-copies' .gitignore && printf '\n# sdlc-dev-copies: generated copies of the skills already in .claude/skills\n.specify/presets/sdlc/.composed/\n.specify/extensions/sdlc/.specify-dev/\n' >> .gitignore
@@ -438,6 +504,15 @@ if [ -n "$SPEC" ]; then
 fi
 
 say "Done"
+if [ -f .mcp.json ]; then
+  echo "Organization sources need credentials in your environment (never in files):"
+  grep -q '"atlassian"' .mcp.json && cat <<'N'
+  Jira/Confluence:  export ATLASSIAN_AUTH_BASIC="$(printf '%s' 'you@company.com:API_TOKEN' | base64)"
+                    (an Atlassian admin must allow API-token access to the Rovo MCP server; ATLASSIAN_MCP_URL overrides the endpoint)
+N
+  grep -q '"sharepoint"' .mcp.json && echo '  SharePoint:       export SHAREPOINT_MCP_URL=<your approved SharePoint MCP server URL> SHAREPOINT_MCP_TOKEN=<token>'
+  echo "  Run 'claude' once in this folder to approve the servers if it asks. A source that cannot be reached is listed as Unavailable; the workflow carries on."
+fi
 [ -z "$PENDING" ] || printf 'Still to do (not needed for the framework itself, but the build will not run without it):%b\n' "$PENDING"
 [ "$NEWTERM" = 1 ] && echo "Your shell profile was updated: open a NEW terminal (and restart Claude Code) before running specify or claude."
 cat <<M

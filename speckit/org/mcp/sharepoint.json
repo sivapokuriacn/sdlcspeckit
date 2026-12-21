@@ -1,0 +1,5 @@
+{
+  "type": "http",
+  "url": "${SHAREPOINT_MCP_URL}",
+  "headers": { "Authorization": "Bearer ${SHAREPOINT_MCP_TOKEN}" }
+}

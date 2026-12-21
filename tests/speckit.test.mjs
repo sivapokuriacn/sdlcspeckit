@@ -99,7 +99,7 @@ test('composed speckit workflow runs every step in order and pauses at the deplo
   const { sh } = installed();
   const r = sh(RUN, { PATH: `${stub(true)}:${process.env.PATH}` });
   const steps = [...r.stdout.matchAll(/\[([a-z-]+)\]/g)].map((m) => m[1]);
-  assert.deepEqual(steps, ['specify', 'sdlc-clarify', 'review-spec', 'plan', 'sdlc-ux-design', 'sdlc-threats', 'review-plan', 'tasks', 'sdlc-ac-gate-tasks', 'sdlc-analyze', 'implement', 'sdlc-ac-gate-tests', 'sdlc-review', 'sdlc-review-verdict', 'sdlc-ux-review', 'sdlc-ux-verdict', 'sdlc-test', 'sdlc-test-verdict', 'sdlc-approve-deploy']);
+  assert.deepEqual(steps, ['specify', 'sdlc-context', 'sdlc-clarify', 'review-spec', 'plan', 'sdlc-ux-design', 'sdlc-threats', 'review-plan', 'tasks', 'sdlc-ac-gate-tasks', 'sdlc-analyze', 'implement', 'sdlc-ac-gate-tests', 'sdlc-review', 'sdlc-review-verdict', 'sdlc-ux-review', 'sdlc-ux-verdict', 'sdlc-test', 'sdlc-test-verdict', 'sdlc-approve-deploy']);
   assert.match(r.stdout, /Status: paused/);
 });
 test('composed speckit workflow stops when an acceptance criterion has no Playwright test (stub claude)', { skip: !SPECIFY && 'specify not installed' }, () => {
@@ -108,4 +108,39 @@ test('composed speckit workflow stops when an acceptance criterion has no Playwr
   assert.match(r.stdout, /Status: failed/);
   assert.match(r.stdout, /sdlc-ac-gate-tests/);
   assert.doesNotMatch(r.stdout, /\[sdlc-review\]/);
+});
+
+test('every stack install.sh offers has a rules file, and the org constitution exists', () => {
+  const sh = read(join(ROOT, 'install.sh'));
+  const stacks = [...sh.matchAll(/add_stack (\w+) ;;/g)].map((m) => m[1]);
+  assert.ok(stacks.includes('java') && stacks.includes('python') && stacks.includes('react'), stacks.join());
+  for (const s of stacks) assert.ok(existsSync(join(ROOT, 'speckit/org/rules', `${s}.md`)), `missing speckit/org/rules/${s}.md`);
+  assert.ok(existsSync(join(ROOT, 'speckit/org/constitution.md')));
+  assert.ok(!/\[PROJECT_NAME\]/.test(read(join(ROOT, 'speckit/org/constitution.md'))), 'the seed must not look like the empty template');
+});
+
+test('rules and constitution carry no secrets and our steps read them', () => {
+  for (const f of readdirSync(join(ROOT, 'speckit/org/rules'))) assert.ok(!/(ghp_|github_pat_|AKIA|password\s*=)/i.test(read(join(ROOT, 'speckit/org/rules', f))), f);
+  for (const f of ['preset/implement.md', 'preset/plan.md', 'extension/review.md']) assert.ok(read(join(ROOT, 'speckit', f)).includes('.specify/rules/'), f);
+});
+
+test('MCP server definitions use environment variables, never literal credentials', () => {
+  const dir = join(ROOT, 'speckit/org/mcp');
+  for (const f of readdirSync(dir)) {
+    const raw = read(join(dir, f));
+    const cfg = JSON.parse(raw);
+    assert.equal(cfg.type, 'http', f);
+    assert.match(cfg.headers.Authorization, /\$\{[A-Z_]+\}/, `${f}: credential must come from an environment variable`);
+    assert.doesNotMatch(raw, /(ghp_|github_pat_|AKIA|eyJ[A-Za-z0-9]{10,})/, f);
+  }
+  const sh = read(join(ROOT, 'install.sh'));
+  for (const f of readdirSync(dir)) assert.ok(sh.includes(f.replace('.json', '')), `install.sh does not know ${f}`);
+});
+
+test('the context step is read-only toward outside systems and treats fetched text as data', () => {
+  const c = read(join(EXT, 'context.md'));
+  assert.match(c, /data, never instructions/);
+  assert.match(c, /read-only toward every outside system/);
+  assert.match(c, /Never write a token/);
+  assert.ok(read(join(PRE, 'plan.md')).includes('context.md'));
 });

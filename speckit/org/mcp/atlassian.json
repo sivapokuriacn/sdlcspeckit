@@ -1,0 +1,5 @@
+{
+  "type": "http",
+  "url": "${ATLASSIAN_MCP_URL:-https://mcp.atlassian.com/v1/mcp}",
+  "headers": { "Authorization": "Basic ${ATLASSIAN_AUTH_BASIC}" }
+}
