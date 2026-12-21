@@ -281,6 +281,30 @@ if has python; then
   python3 -m venv --help >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1 || { echo "python3 still lacks venv or pip."; PENDING="$PENDING\n  - Python with venv and pip: https://www.python.org/downloads/"; }
 fi
 
+say "Claude Code's environment on this machine"
+# A Claude Code process started from VS Code or a desktop launcher keeps the PATH it was launched with, which usually has no
+# ~/.local/bin: `java` then resolves to macOS's stub ("Unable to locate a Java Runtime"), and `specify`/`claude` are not found,
+# even though everything is installed. So pin this machine's JAVA_HOME and PATH for Claude Code in .claude/settings.local.json
+# (per machine, not committed). Claude Code does not expand $PATH in that file, so the full PATH is written out.
+JH=""
+if has java && java -version >/dev/null 2>&1; then JH="$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java.home = //p' | head -1)"; fi
+mkdir -p .claude
+JH="$JH" python3 - <<'PY'
+import json, os
+p = ".claude/settings.local.json"
+try: d = json.load(open(p))
+except Exception: d = {}
+env = d.setdefault("env", {})
+if os.environ.get("JH"): env["JAVA_HOME"] = os.environ["JH"]
+seen = []
+for x in os.environ["PATH"].split(":"):
+    if x and x not in seen: seen.append(x)
+env["PATH"] = ":".join(seen)
+json.dump(d, open(p, "w"), indent=2); open(p, "a").write("\n")
+print("Wrote .claude/settings.local.json: JAVA_HOME=%s and this machine's PATH for Claude Code (not committed; rerun this script after you change your tools)" % (os.environ.get("JH") or "(no Java)"))
+PY
+grep -qs 'settings.local.json' .gitignore 2>/dev/null || printf '\n.claude/settings.local.json\n' >> .gitignore
+
 if [ "$PROJECT_MODE" = 1 ]; then
   say "3-5. Framework files"; echo "Already in this repo (.specify/, .claude/); not touched. The framework owner updates them."
 else

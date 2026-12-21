@@ -144,3 +144,10 @@ test('the context step is read-only toward outside systems and treats fetched te
   assert.match(c, /Never write a token/);
   assert.ok(read(join(PRE, 'plan.md')).includes('context.md'));
 });
+
+test('install.sh pins JAVA_HOME and PATH for Claude Code in the uncommitted local settings file', () => {
+  const sh = read(join(ROOT, 'install.sh'));
+  assert.match(sh, /settings\.local\.json/);
+  assert.match(sh, /JAVA_HOME/);
+  assert.ok(!/settings\.local\.json/.test(read(join(ROOT, 'speckit/preset/preset.yml'))));
+});
