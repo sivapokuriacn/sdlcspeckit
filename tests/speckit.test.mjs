@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync, cpSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync, cpSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -150,4 +150,24 @@ test('install.sh pins JAVA_HOME and PATH for Claude Code in the uncommitted loca
   assert.match(sh, /settings\.local\.json/);
   assert.match(sh, /JAVA_HOME/);
   assert.ok(!/settings\.local\.json/.test(read(join(ROOT, 'speckit/preset/preset.yml'))));
+});
+
+test('sdlc.sh finds specify, claude and JAVA_HOME even when the terminal PATH has none of them', () => {
+  const sh = read(join(ROOT, 'install.sh'));
+  const m = sh.match(/cat > sdlc\.sh <<'W'\n([\s\S]*?)\nW\n/);
+  assert.ok(m, 'install.sh writes sdlc.sh');
+  const home = mkdtempSync(join(tmpdir(), 'home-')), proj = mkdtempSync(join(tmpdir(), 'proj-'));
+  const bin = join(home, '.local/bin'); mkdirSync(bin, { recursive: true }); mkdirSync(join(proj, '.claude'), { recursive: true });
+  writeFileSync(join(bin, 'specify'), '#!/bin/sh\necho "specify $* claude=$(command -v claude) java_home=$JAVA_HOME cwd=$(pwd)"\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\ntrue\n', { mode: 0o755 });
+  writeFileSync(join(proj, '.claude/settings.local.json'), JSON.stringify({ env: { JAVA_HOME: '/opt/jdk-21' } }));
+  writeFileSync(join(proj, 'sdlc.sh'), m[1] + '\n', { mode: 0o755 });
+  const r = spawnSync('/bin/sh', [join(proj, 'sdlc.sh'), 'workflow', 'resume', 'abc'], { cwd: tmpdir(), encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin' } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /specify workflow resume abc/);
+  assert.ok(r.stdout.includes(`claude=${join(bin, 'claude')}`), r.stdout);
+  assert.match(r.stdout, /java_home=\/opt\/jdk-21/);
+  assert.ok(r.stdout.includes(`cwd=${proj}`) || r.stdout.includes(`cwd=/private${proj}`), r.stdout);
+  const none = spawnSync('/bin/sh', [join(proj, 'sdlc.sh')], { encoding: 'utf8', env: { HOME: mkdtempSync(join(tmpdir(), 'h2-')), PATH: '/usr/bin:/bin' } });
+  assert.equal(none.status, 127);
 });

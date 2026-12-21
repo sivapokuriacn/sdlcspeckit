@@ -305,6 +305,25 @@ print("Wrote .claude/settings.local.json: JAVA_HOME=%s and this machine's PATH f
 PY
 grep -qs 'settings.local.json' .gitignore 2>/dev/null || printf '\n.claude/settings.local.json\n' >> .gitignore
 
+# ./sdlc.sh runs `specify` with the installed tools on PATH, whatever PATH this terminal has (a script cannot change the PATH of
+# the terminal that started it, and an old terminal or a VS Code window keeps its old one). The same file for everyone: commit it.
+cat > sdlc.sh <<'W'
+#!/bin/sh
+# Runs Spec Kit's `specify` with the tools the framework installed (specify, claude, java) on PATH, in any terminal.
+#   ./sdlc.sh workflow run speckit -i spec="Describe the feature"      ./sdlc.sh workflow resume <run-id>
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PATH="$HOME/.local/bin:$(python3 -m site --user-base 2>/dev/null)/bin:$PATH"; export PATH
+if [ -z "$JAVA_HOME" ] && [ -f "$HERE/.claude/settings.local.json" ]; then
+  JAVA_HOME="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("env", {}).get("JAVA_HOME", ""))' "$HERE/.claude/settings.local.json" 2>/dev/null)"
+  if [ -n "$JAVA_HOME" ]; then export JAVA_HOME; else unset JAVA_HOME; fi
+fi
+[ -z "$JAVA_HOME" ] || PATH="$JAVA_HOME/bin:$PATH"
+command -v specify >/dev/null 2>&1 || { echo "specify not found. Run ./sdlc-setup.sh first (add --install-prereqs to install what is missing)." >&2; exit 127; }
+command -v claude >/dev/null 2>&1 || echo "Note: the claude CLI is not on PATH, so workflow steps will fail. Run ./sdlc-setup.sh --install-prereqs." >&2
+cd "$HERE" && exec specify "$@"
+W
+chmod +x sdlc.sh
+
 if [ "$PROJECT_MODE" = 1 ]; then
   say "3-5. Framework files"; echo "Already in this repo (.specify/, .claude/); not touched. The framework owner updates them."
 else
@@ -523,7 +542,7 @@ if [ -n "$SPEC" ]; then
     claude -p "/speckit-constitution Project: $SPEC. Keep principles short." </dev/null && touch .specify/.constitution-done
   }
   specify workflow run speckit -i integration=claude -i spec="$SPEC"
-  echo "If the run paused at a gate: specify workflow resume <run-id> -i speckit_review_spec_verdict=approve   (or speckit_review_plan_verdict)"
+  echo "If the run paused at a gate: ./sdlc.sh workflow resume <run-id> -i speckit_review_spec_verdict=approve   (or speckit_review_plan_verdict)"
   exit 0
 fi
 
@@ -538,12 +557,18 @@ N
   echo "  Run 'claude' once in this folder to approve the servers if it asks. A source that cannot be reached is listed as Unavailable; the workflow carries on."
 fi
 [ -z "$PENDING" ] || printf 'Still to do (not needed for the framework itself, but the build will not run without it):%b\n' "$PENDING"
-[ "$NEWTERM" = 1 ] && echo "Your shell profile was updated: open a NEW terminal (and restart Claude Code) before running specify or claude."
+if [ "$NEWTERM" = 1 ]; then
+  echo "This terminal started without specify and claude on its PATH, so typing 'specify' here fails. Any of these works:"
+  echo "  - use ./sdlc.sh instead of specify (any terminal): ./sdlc.sh workflow resume <run-id>"
+  echo "  - in this terminal run: export PATH=\"\$HOME/.local/bin:\$PATH\""
+  echo "  - or open a NEW terminal (a profile edit only reaches terminals opened after it), and restart Claude Code once."
+fi
 cat <<M
 Next, in $APP:
   1. Run /speckit-constitution once (or rerun this script with --spec "Describe the app or feature" to do steps 1 and 2).
-  2. Build:   specify workflow run speckit -i spec="Describe the app or feature"
-     Fix bug: specify workflow run bugfix -i report="..." -i slug=short-name
-  Resume at a human gate: specify workflow resume <run-id>
-$( [ "$PROJECT_MODE" = 1 ] && echo "Rerun this script on a new machine or after pulling; framework updates come from the framework owner." || echo "Rerun this script any time to update the project. Commit sdlc-setup.sh with the project." )
+  2. Build:   ./sdlc.sh workflow run speckit -i spec="Describe the app or feature"
+     Fix bug: ./sdlc.sh workflow run bugfix -i report="..." -i slug=short-name
+  Resume at a human gate: ./sdlc.sh workflow resume <run-id>
+  (./sdlc.sh is 'specify' with the installed tools on PATH, so it works in any terminal. Commit it with the project.)
+$( [ "$PROJECT_MODE" = 1 ] && echo "Rerun this script on a new machine or after pulling; framework updates come from the framework owner." || echo "Rerun this script any time to update the project. Commit sdlc-setup.sh and sdlc.sh with the project." )
 M
