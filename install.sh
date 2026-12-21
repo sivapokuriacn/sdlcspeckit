@@ -35,10 +35,14 @@
 # Node is needed on every machine, even for Java projects: the framework's own checks are Node scripts.
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# This script ships in two places: the framework clone (full install) and, as sdlc-setup.sh, inside each project it set up.
+# The project copy has no framework next to it, so it only prepares THIS machine (tools, PATH, sign-in) and installs
+# the project's own dependencies; the committed .specify/ and .claude/ already hold the framework.
+PROJECT_MODE=0; [ -d "$HERE/speckit/extension" ] || PROJECT_MODE=1
 
 # Pull the latest framework first, so one command both updates and installs. Skip with --no-update.
 # If the pull fails (offline, no access, local edits) it carries on with the version on disk.
-if [ -z "$INSTALL_SH_UPDATED" ] && [ -d "$HERE/.git" ] && command -v git >/dev/null; then
+if [ -z "$INSTALL_SH_UPDATED" ] && [ "$PROJECT_MODE" = 0 ] && [ -d "$HERE/.git" ] && command -v git >/dev/null; then
   case " $* " in *" --no-update "*) ;; *)
     printf '\n== Updating the framework\n'
     BEFORE=$(git -C "$HERE" rev-parse HEAD 2>/dev/null)
@@ -54,7 +58,8 @@ if [ -z "$INSTALL_SH_UPDATED" ] && [ -d "$HERE/.git" ] && command -v git >/dev/n
   esac
 fi
 
-APP="${1:?usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,python,dotnet,go] [--spec \"what to build\"] [npm-package ...]}"; shift
+if [ "$PROJECT_MODE" = 1 ]; then APP="$HERE"
+else APP="${1:?usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,python,dotnet,go] [--spec \"what to build\"] [npm-package ...]}"; shift; fi
 SPEC=""; PKGS=""; PREREQS=0; PW=auto; STACKS=""; EXPLICIT=0; ASK=0
 while [ $# -gt 0 ]; do
   case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; --ask-stack) ASK=1; shift ;; --playwright) PW=yes; EXPLICIT=1; STACKS="$STACKS node"; shift ;; --java) EXPLICIT=1; STACKS="$STACKS java"; shift ;; --stack) EXPLICIT=1; STACKS="$STACKS $(printf %s "${2:?--stack needs a list, for example java,node}" | tr ',' ' ')"; shift 2 ;; --no-playwright) PW=no; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
@@ -115,6 +120,7 @@ say "2. Spec Kit in $APP"
 mkdir -p "$APP" && cd "$APP"
 APP="$(pwd -P)"
 [ -d .git ] || git init -q
+[ "$PROJECT_MODE" = 0 ] || [ -d .specify ] || need "a project set up with the SDLC framework" "No .specify/ folder here. Run the framework's install.sh on this project first (by whoever owns the framework)."
 [ -d .specify ] || specify init --here --integration claude --force --non-interactive --script sh $AGENT_FLAG
 
 
@@ -283,6 +289,9 @@ if has go; then
   else echo "No Go found. Install it from https://go.dev/dl/ (the script does not install it)."; PENDING="$PENDING\n  - Go: https://go.dev/dl/"; fi
 fi
 
+if [ "$PROJECT_MODE" = 1 ]; then
+  say "3-5. Framework files"; echo "Already in this repo (.specify/, .claude/); not touched. The framework owner updates them."
+else
 say "3. Spec Kit's own bugfix workflow and bug extension"
 [ -d .specify/workflows/bugfix ] || specify workflow add bugfix
 [ -d .specify/extensions/bug ] || specify extension add bug
@@ -321,7 +330,39 @@ json.dump(d, open(p, "w"), indent=2); open(p, "a").write("\n")
 print("Updated .claude/settings.json: defaultMode %s, %d command rules added (existing rules kept)" % (perm["defaultMode"], len(added)))
 PY
 
+# Commit .specify/ and .claude/ so a clone has the framework; keep per-machine run state and personal settings out.
+touch .gitignore
+grep -qs 'sdlc: machine-local' .gitignore && ! grep -qs 'sdlc-dev-copies' .gitignore && printf '\n# sdlc-dev-copies: generated copies of the skills already in .claude/skills\n.specify/presets/sdlc/.composed/\n.specify/extensions/sdlc/.specify-dev/\n' >> .gitignore
+grep -qs 'sdlc: machine-local' .gitignore || cat >> .gitignore <<'G'
+
+# sdlc: machine-local state (commit the rest of .specify/ and .claude/)
+.specify/workflows/runs/
+.specify/workflows/.cache/
+.specify/.workflow-install.lock
+.specify/presets/sdlc/.composed/
+.specify/extensions/sdlc/.specify-dev/
+.claude/settings.local.json
+# sdlc-dev-copies (generated copies of the skills already in .claude/skills)
+G
+# Collapse the framework files in GitHub pull request diffs; they change only when the framework is updated.
+touch .gitattributes
+grep -qs 'sdlc: framework files' .gitattributes || cat >> .gitattributes <<'G'
+
+# sdlc: framework files (generated; collapsed in pull request diffs)
+.specify/** linguist-generated=true
+.claude/skills/** linguist-generated=true
+G
+cp "$HERE/install.sh" "$APP/sdlc-setup.sh" && chmod +x "$APP/sdlc-setup.sh"
+echo "Copied this script to sdlc-setup.sh: commit it, so teammates who clone the project can run it (no framework clone needed)."
+fi
+
 say "6. Node tooling"
+if [ "$PROJECT_MODE" = 1 ]; then
+  if has node && [ -f package.json ]; then
+    if [ -f package-lock.json ]; then npm ci; else npm install; fi
+    grep -q '@playwright/test' package.json && [ "$PW" != no ] && npx playwright install chromium
+  else echo "Skipped: no Node project here."; fi
+else
 if [ "$PW" = auto ]; then
   if has node; then PW=yes; else PW=no; fi
 fi
@@ -337,6 +378,7 @@ else
   if has node; then echo "Skipped: Playwright was turned off with --no-playwright."; else echo "Skipped: Node is not part of this project's stack."; fi
   echo "Tests can be in any language; put them under tests/, test/, e2e/, __tests__/ or src/test/ and start each test name with its AC ID."
   echo "For browser tests of a web UI, rerun and choose Node (or pass --stack node)."
+fi
 fi
 
 say "7. specify and claude in new terminals; Claude Code sign-in and folder trust"
@@ -404,5 +446,5 @@ Next, in $APP:
   2. Build:   specify workflow run speckit -i spec="Describe the app or feature"
      Fix bug: specify workflow run bugfix -i report="..." -i slug=short-name
   Resume at a human gate: specify workflow resume <run-id>
-Rerun this script any time to update the project.
+$( [ "$PROJECT_MODE" = 1 ] && echo "Rerun this script on a new machine or after pulling; framework updates come from the framework owner." || echo "Rerun this script any time to update the project. Commit sdlc-setup.sh with the project." )
 M
