@@ -1,7 +1,7 @@
 #!/bin/sh
 # One script to bring the SDLC framework into a project folder.
 #
-# Usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,react,python] [--mcp atlassian,sharepoint] [--spec "what to build"] [npm-package ...]
+# Usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,react,python] [--mcp atlassian,sharepoint] [--deploy aws,azure|none] [--packaging jar|war|ear] [--artifactory yes|no] [--spec "what to build"] [npm-package ...]
 #   ./install.sh ~/work/todo --install-prereqs
 #   ./install.sh ~/work/hello-api --install-prereqs --stack java
 #   ./install.sh ~/work/todo --install-prereqs --spec "A todo app: add, finish and delete todos"
@@ -21,6 +21,10 @@
 #      A failure here only warns; the rest of the setup carries on, and leftovers are listed at the end.
 #   3. adds Spec Kit's bugfix workflow and bug extension
 #   4. installs OUR extension, preset and overlays (a rerun removes and re-adds them, so it updates)
+#   5c. Java projects: asks where to deploy (AWS, Azure, or local only), writes deploy/Dockerfile for the war/ear/jar, and for a cloud
+#      a GitHub Actions workflow (.github/workflows/deploy.yml: build, test, container image, deploy to dev, health check, then production)
+#      and .specify/deploy-setup.md; --deploy aws,azure|none, --packaging jar|war|ear (default: detected), --artifactory yes|no
+#      Test the deployment on your machine first: node .specify/extensions/sdlc/deploy-local.mjs
 #   5b. asks which organization sources (Jira, Confluence, SharePoint) features should read, writes .mcp.json (no secrets: tokens
 #      come from environment variables) and seeds .specify/guides.md; --mcp atlassian,sharepoint|none skips the question
 #   5. merges a permission setup into .claude/settings.json for headless workflow runs: edits inside the project, plus
@@ -63,9 +67,10 @@ fi
 
 if [ "$PROJECT_MODE" = 1 ]; then APP="$HERE"
 else APP="${1:?usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,react,python] [--spec \"what to build\"] [npm-package ...]}"; shift; fi
+DEPLOY=""; DEPLOY_EXPLICIT=0; PACKAGING=""; ARTIFACTORY=""; ARTIFACTORY_EXPLICIT=0
 SPEC=""; PKGS=""; PREREQS=0; MCP=""; MCP_EXPLICIT=0; PW=auto; STACKS=""; EXPLICIT=0; ASK=0
 while [ $# -gt 0 ]; do
-  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; --mcp) MCP_EXPLICIT=1; MCP="$(printf %s "${2:?--mcp needs a list: atlassian,sharepoint or none}" | tr ',' ' ')"; shift 2 ;; --ask-stack) ASK=1; shift ;; --playwright) PW=yes; EXPLICIT=1; STACKS="$STACKS node"; shift ;; --java) EXPLICIT=1; STACKS="$STACKS java"; shift ;; --stack) EXPLICIT=1; STACKS="$STACKS $(printf %s "${2:?--stack needs a list, for example java,node}" | tr ',' ' ')"; shift 2 ;; --no-playwright) PW=no; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
+  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; --mcp) MCP_EXPLICIT=1; MCP="$(printf %s "${2:?--mcp needs a list: atlassian,sharepoint or none}" | tr ',' ' ')"; shift 2 ;; --ask-stack) ASK=1; shift ;; --deploy) DEPLOY_EXPLICIT=1; DEPLOY="$(printf %s "${2:?--deploy needs a list: aws,azure or none}" | tr ',' ' ')"; shift 2 ;; --packaging) PACKAGING="${2:?--packaging needs jar, war or ear}"; shift 2 ;; --artifactory) ARTIFACTORY="${2:?--artifactory needs yes or no}"; ARTIFACTORY_EXPLICIT=1; shift 2 ;; --playwright) PW=yes; EXPLICIT=1; STACKS="$STACKS node"; shift ;; --java) EXPLICIT=1; STACKS="$STACKS java"; shift ;; --stack) EXPLICIT=1; STACKS="$STACKS $(printf %s "${2:?--stack needs a list, for example java,node}" | tr ',' ' ')"; shift 2 ;; --no-playwright) PW=no; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
 done
 SPECIFY_VERSION="${SPECIFY_VERSION:-1.5.1}"   # the version this framework was tested with
 say() { printf '\n== %s\n' "$*"; }
@@ -454,6 +459,42 @@ for f in "$HERE"/speckit/org/rules/*.md; do
   else rm -f ".specify/rules/$r.md"; fi
 done
 rmdir .specify/rules 2>/dev/null || true
+
+# ---- deploy: local container run, and (if chosen) a GitHub Actions pipeline to AWS and Azure ----
+if has java; then
+  DSTATE=.specify/sdlc-deploy
+  dget() { if [ -f "$DSTATE" ]; then sed -n "s/^$1=//p" "$DSTATE" | head -n 1; fi; }
+  DEPLOY_SRC=""
+  if [ "$DEPLOY_EXPLICIT" = 1 ]; then DEPLOY_SRC="your options"
+  elif [ -f "$DSTATE" ] && [ "$ASK" != 1 ]; then DEPLOY="$(dget clouds)"; DEPLOY_SRC="your earlier answer (.specify/sdlc-deploy; --ask-stack to change it)"
+  elif [ -t 0 ]; then
+    d() { case " $DEPLOY " in *" $1 "*) printf '*' ;; *) printf ' ' ;; esac; }
+    [ -f "$DSTATE" ] && DEPLOY="$(dget clouds)"
+    echo "Where should this app be deployed from GitHub Actions? (Local deployment on your machine is always available.)"
+    echo "  1) [$(d aws)] AWS (container image to ECR, run on ECS Fargate)"
+    echo "  2) [$(d azure)] Azure (container image to ACR, run on Azure Container Apps)"
+    echo "  3) Local only, no cloud pipeline"
+    printf 'Your choice (numbers, Enter keeps the marked ones): '; read -r ans
+    if [ -n "$ans" ]; then DEPLOY=""; for k in $ans; do case "$k" in 1) DEPLOY="$DEPLOY aws" ;; 2) DEPLOY="$DEPLOY azure" ;; esac; done; fi
+    DEPLOY_SRC="your answer"
+    if [ "$ARTIFACTORY_EXPLICIT" != 1 ] && [ -n "$(echo $DEPLOY)" ]; then
+      printf 'Publish the built war/ear/jar to Artifactory in the pipeline? [y/N] '; read -r ans
+      case "$ans" in y|Y|yes|YES) ARTIFACTORY=yes ;; *) ARTIFACTORY=no ;; esac
+    fi
+  fi
+  DEPLOY="$(echo $DEPLOY | sed 's/none//')"; DEPLOY="$(echo $DEPLOY)"
+  [ "$ARTIFACTORY_EXPLICIT" = 1 ] || [ -n "$ARTIFACTORY" ] || ARTIFACTORY="$(dget artifactory)"
+  [ -n "$PACKAGING" ] || PACKAGING="$(dget packaging)"
+  if [ -n "$DEPLOY_SRC" ] || [ -f "$DSTATE" ] || [ -n "$DEPLOY" ]; then
+    node "$HERE/speckit/org/deploy/generate.mjs" . --clouds "$(echo $DEPLOY | tr ' ' ',')" --packaging "${PACKAGING:-auto}" --artifactory "${ARTIFACTORY:-no}" \
+      || echo "Warning: the deploy files could not be written."
+    [ -s .specify/deploy-setup.md ] && echo "Deploy: one-time cloud and GitHub setup is in .specify/deploy-setup.md. Local test: node .specify/extensions/sdlc/deploy-local.mjs"
+  else
+    echo "Deploy: not set up (no terminal to ask). Rerun with --deploy aws,azure (or none for local only)."
+  fi
+else
+  [ "$DEPLOY_EXPLICIT" = 1 ] && echo "Deploy pipeline: only Java projects are supported so far; skipped."
+fi
 # Commit .specify/ and .claude/ so a clone has the framework; keep per-machine run state and personal settings out.
 touch .gitignore
 grep -qs 'sdlc: machine-local' .gitignore && ! grep -qs 'sdlc-dev-copies' .gitignore && printf '\n# sdlc-dev-copies: generated copies of the skills already in .claude/skills\n.specify/presets/sdlc/.composed/\n.specify/extensions/sdlc/.specify-dev/\n' >> .gitignore

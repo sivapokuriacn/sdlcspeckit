@@ -1,0 +1,20 @@
+      - name: Publish to Artifactory
+        if: needs.plan.outputs.deploy == 'true'
+        env:
+          ARTIFACTORY_URL: ${{ vars.ARTIFACTORY_URL }}
+          ARTIFACTORY_REPO: ${{ vars.ARTIFACTORY_REPO }}
+          ARTIFACTORY_USER: ${{ vars.ARTIFACTORY_USER }}
+          ARTIFACTORY_TOKEN: ${{ secrets.ARTIFACTORY_TOKEN }}
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+        run: |
+          set -eu
+          [ -n "$ARTIFACTORY_URL" ] && [ -n "$ARTIFACTORY_REPO" ] && [ -n "$ARTIFACTORY_TOKEN" ] || { echo "Set ARTIFACTORY_URL and ARTIFACTORY_REPO (variables) and ARTIFACTORY_TOKEN (secret)." >&2; exit 1; }
+          name="${GITHUB_REPOSITORY#*/}"
+          target="${ARTIFACTORY_URL%/}/$ARTIFACTORY_REPO/$name/$VERSION/app-$VERSION.$PACKAGING"
+          sha=$(sha256sum "deploy/app.$PACKAGING" | cut -d' ' -f1)
+          curl --fail --silent --show-error --user "$ARTIFACTORY_USER:$ARTIFACTORY_TOKEN" \
+            --header "X-Checksum-Sha256: $sha" --upload-file "deploy/app.$PACKAGING" "$target"
+          echo "Published $target"
+          echo "$target" > deploy/artifact-url.txt
+          echo "$sha  app.$PACKAGING" > deploy/app.sha256
+

@@ -1,0 +1,68 @@
+  deploy-aws-@@ENV@@:
+    needs: @@NEEDS@@
+    if: @@IF@@
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: @@ENV@@
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+      ECS_SERVICE: ${{ vars.ECS_SERVICE }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app
+          path: deploy
+@@FETCH@@
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+      - name: Build and push the image
+        id: image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+        run: |
+          set -eu
+          image="$REGISTRY/$REPOSITORY:$GITHUB_SHA"
+          docker build -f deploy/Dockerfile -t "$image" .
+          docker push "$image"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: Remember what is running now
+        id: previous
+        run: |
+          set -eu
+          prev=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" --query 'services[0].taskDefinition' --output text)
+          echo "task_definition=$prev" >> "$GITHUB_OUTPUT"
+      - name: Deploy
+        id: deploy
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          PREVIOUS: ${{ steps.previous.outputs.task_definition }}
+        run: |
+          set -eu
+          aws ecs describe-task-definition --task-definition "$PREVIOUS" --query taskDefinition \
+            | jq --arg image "$IMAGE" 'del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy) | .containerDefinitions[0].image = $image' > taskdef.json
+          new=$(aws ecs register-task-definition --cli-input-json file://taskdef.json --query taskDefinition.taskDefinitionArn --output text)
+          echo "started=true" >> "$GITHUB_OUTPUT"
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" --task-definition "$new" > /dev/null
+          aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE"
+@@HEALTH@@
+      - name: Roll back to the previous version
+        if: failure() && steps.deploy.outputs.started == 'true'
+        env:
+          PREVIOUS: ${{ steps.previous.outputs.task_definition }}
+        run: |
+          set -eu
+          echo "Deployment or health check failed; restoring $PREVIOUS"
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" --task-definition "$PREVIOUS" > /dev/null
+          aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE"
+

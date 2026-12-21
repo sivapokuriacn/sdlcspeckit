@@ -1,0 +1,11 @@
+      - name: Download the published file from Artifactory
+        env:
+          ARTIFACTORY_URL: ${{ vars.ARTIFACTORY_URL }}
+          ARTIFACTORY_REPO: ${{ vars.ARTIFACTORY_REPO }}
+          ARTIFACTORY_USER: ${{ vars.ARTIFACTORY_USER }}
+          ARTIFACTORY_TOKEN: ${{ secrets.ARTIFACTORY_TOKEN }}
+        run: |
+          set -eu
+          url=$(cat deploy/artifact-url.txt)
+          curl --fail --silent --show-error --user "$ARTIFACTORY_USER:$ARTIFACTORY_TOKEN" --output "deploy/app.$PACKAGING" "$url"
+          (cd deploy && sha256sum --check app.sha256)

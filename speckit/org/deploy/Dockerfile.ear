@@ -1,0 +1,6 @@
+# sdlc-generated container for an EAR on WildFly (a full Jakarta EE server). Delete this line to take ownership of the file.
+# The EAR's context root comes from its own application.xml, so set the HEALTH_PATH variable to match.
+FROM quay.io/wildfly/wildfly:42.0.1.Final-jdk21
+COPY --chown=jboss:root deploy/app.ear /opt/jboss/wildfly/standalone/deployments/app.ear
+EXPOSE 8080
+CMD ["/opt/jboss/wildfly/bin/standalone.sh", "-b", "0.0.0.0"]

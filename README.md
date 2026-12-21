@@ -126,12 +126,42 @@ After `specify`, a read-only step (`speckit.sdlc.context`) gathers what the feat
 
 The step may only read, search and fetch, treats everything it fetches as data, and never writes a secret into the file. Even so, the permission rule is per server (`mcp__atlassian`), so also give the token the least access it needs (read-only scopes).
 
+## Deploy: locally first, then GitHub Actions to AWS and Azure
+
+For a Java project (Gradle or Maven, packaged as jar, war or ear) `install.sh` asks where to deploy (AWS, Azure, or local only) and writes the files below. Flags: `--deploy aws,azure|none`, `--packaging jar|war|ear` (default: read from `build.gradle`, `build.gradle.kts` or `pom.xml`), `--artifactory yes|no`. The answers are saved in `.specify/sdlc-deploy`. The generator is `speckit/org/deploy/generate.mjs`; it never installs a cloud CLI.
+
+**1. On your machine, before you push.** `node .specify/extensions/sdlc/deploy-local.mjs` builds the app (tests are skipped here; CI runs them), builds the same `deploy/Dockerfile` the pipeline uses, runs it in Docker on a free port from 8080, waits for the health URL (`HEALTH_PATH`, default `/actuator/health`, must answer 2xx containing `HEALTH_EXPECT`, default `UP`) and prints the address. `--stop` removes the container. A jar can also run with `--no-docker` (`java -jar`); a war or ear needs Docker. The workflow does not run this step: it needs Docker, and a person looks at the result.
+
+**2. Choose whether and where to deploy.** The workflow starts with a `plan` job that decides, and says why in the run summary. In order of priority:
+- **A manual run** (Actions > Deploy > Run workflow) asks: deploy yes or no, where (all, aws or azure) and whether to include production. These answers beat everything else.
+- **The commit message** of the pushed commit or tag: `[skip deploy]`, or `[deploy aws]`, `[deploy azure]`, `[deploy aws,azure]`.
+- **`deploy/deploy.conf`**, committed with your change: `DEPLOY=yes|no`, `TARGETS=aws azure`, `PRODUCTION=yes|no` and `ON_PUSH=yes|no`. Seeded once by `install.sh`, then yours. Change it with `node .specify/extensions/sdlc/deploy-config.mjs --deploy no` (no arguments shows the current values). In an interactive `/speckit-sdlc-deploy` the command asks you and runs it.
+
+A push to `main` always builds and tests (that is the project's CI), and deploys to dev only if `ON_PUSH=yes`; it never deploys to production. A `v*` tag deploys per the file. With nothing set, a tag deploys to every cloud that was generated.
+
+**3. In GitHub Actions only.** `.github/workflows/deploy.yml` runs on a push to `main`, a `v*` tag or by hand. No pull request can start it. Steps: build and test; optionally publish the file to Artifactory with its SHA-256 (each deploy job downloads it again and checks the checksum); build the container image; push it to the cloud registry; deploy to `dev`; health check; deploy to `production` (needs required reviewers on that GitHub environment, which you set); health check again. If the deploy or the health check fails, the previous task definition (AWS) or image (Azure) is restored.
+
+| | AWS | Azure |
+|---|---|---|
+| Registry | ECR | ACR |
+| Runs on | ECS Fargate | Container Apps |
+| Login | OIDC role, no stored keys | OIDC federated credential, no stored keys |
+
+| Packaging | Container |
+|---|---|
+| jar | Temurin 21 JRE |
+| war | Tomcat 11 (Spring Boot 4 needs Servlet 6.1) |
+| ear | WildFly (a full Jakarta EE server) |
+
+All actions are pinned to a commit SHA. A war or ear that is not served at `/` needs `HEALTH_PATH` to include its context root. `.specify/deploy-setup.md` lists the one-time cloud and GitHub setup (identity, registry, service, environments, variables). The workflow and `deploy/Dockerfile` start with an `sdlc-generated` marker: delete that first line to take a file over, and a rerun of `install.sh` leaves it alone.
+
 ## Dropped in 0.3.0
 
 The JSON-role compiler, per-tool packages and zips, Copilot packaging, hooks and permission merging, MCP connectors, evals and contracts, CI and issue triggers, stacks and bundles, the lockfile check, our own greenfield, feature and bugfix workflow files (replaced by overlays on Spec Kit's), the brownfield and release workflows, the checklist and converge steps, and the `screens` input (UX steps now decide for themselves). Roles are now plain instructions inside the extension commands, so per-role tool allowlists are no longer enforced.
 
 ## Unverified
 
+- **The deploy pipeline has never deployed anything.** No AWS, Azure or Artifactory account was available. Checked: the generated workflow parses, passes `actionlint` (run once in a scratch folder, not a dependency), pins every action, and `install.sh` writes it into a real Spec Kit project. Not verified: the IAM role and Entra federation setup in `.specify/deploy-setup.md`; ECS task-definition registration with `jq`; `az containerapp update` and the registry pull identity; the rollback on either cloud; an EAR on the WildFly image (its context root and health path), a Spring Boot 4 WAR on Tomcat 11, and a war or ear built by Maven or Gradle plugins as this generator assumes; the Artifactory upload and checksum header (JFrog's REST API was not called); and `deploy-local.mjs` against a real Docker (this machine has none; its logic and Docker-less paths are unit-tested with a stand-in `docker`). Only Java is supported.
 - Non-Node projects: the any-language AC check is unit-tested on Java, Kotlin, Python, C#, Go and Ruby test snippets, and `install.sh` was tried on an empty folder, but no real Java, Python or other non-Node project has been built with a real model. Skipped-test detection in those languages is pattern-based and can miss unusual styles.
 - A teammate's Spring Boot and Gradle run (specify, plan, UX, threats, tasks, analyze and a partial implement) found the any-language AC check working on real Java tests (6 of 6 criteria). The run stopped at review because that machine had no JDK or Gradle, and the CI workflow could not be written (see above). The Spring Boot code was never compiled or run.
 - Real model run: one small todo app (a Node web UI: Vite, TypeScript) went through specify, clarify, plan, UX design, threats, tasks, analyze, implement, code review, UX review and test with a real Claude, with the hard-stop checks passing or failing as designed. The steps were driven one at a time from a script, not by `specify workflow run` end to end, and the deploy gate and deploy step have never run. One app, one model, one machine (macOS).

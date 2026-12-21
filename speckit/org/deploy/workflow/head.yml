@@ -1,0 +1,91 @@
+# sdlc-generated: delete this line to take ownership of the file; a rerun of install.sh then leaves it alone.
+# Cloud deployment happens here only (CI). Try it on your own machine first: node .specify/extensions/sdlc/deploy-local.mjs
+# WHETHER and WHERE to deploy: deploy/deploy.conf (DEPLOY, TARGETS, PRODUCTION, ON_PUSH), or "[skip deploy]" / "[deploy aws]" in the
+# commit message, or the choices when you start it by hand (Actions > Deploy > Run workflow). Change it with:
+#   node .specify/extensions/sdlc/deploy-config.mjs --deploy no
+# Runs on a push to main (tests always; deploys to dev only if ON_PUSH=yes), on a version tag (git tag v1.0.0 && git push origin v1.0.0), or by hand.
+# One-time cloud and GitHub setup: .specify/deploy-setup.md
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy (false = build and test only)
+        type: boolean
+        default: true
+      target:
+        description: Where to deploy
+        type: choice
+        options: [all, @@OPTIONS@@]
+        default: all
+      production:
+        description: Also deploy to production (after dev)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  PACKAGING: @@PACKAGING@@
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      deploy: ${{ steps.plan.outputs.deploy }}
+      aws: ${{ steps.plan.outputs.aws }}
+      azure: ${{ steps.plan.outputs.azure }}
+      production: ${{ steps.plan.outputs.production }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Decide whether and where to deploy
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          IN_DEPLOY: ${{ inputs.deploy }}
+          IN_TARGET: ${{ inputs.target }}
+          IN_PRODUCTION: ${{ inputs.production }}
+        run: |
+          set -eu
+          conf=deploy/deploy.conf
+          get() { if [ -f "$conf" ]; then sed -n "s/^$1=//p" "$conf" | head -n 1 | tr -d '\r'; fi; }
+          yes() { case "$(printf %s "$1" | tr 'A-Z' 'a-z')" in yes|true|y|1|on) return 0 ;; esac; return 1; }
+          deploy=$(get DEPLOY); targets=$(get TARGETS); production=$(get PRODUCTION); on_push=$(get ON_PUSH)
+          deploy=${deploy:-yes}; targets=${targets:-@@CLOUDS@@}; production=${production:-yes}; on_push=${on_push:-no}
+          targets=$(printf %s "$targets" | tr ',' ' ')
+          if [ "$EVENT" = workflow_dispatch ]; then
+            deploy=$IN_DEPLOY; production=$IN_PRODUCTION
+            [ "$IN_TARGET" = all ] || targets=$IN_TARGET
+            why="chosen when the run was started"
+          else
+            why="deploy/deploy.conf"
+            if [ "$EVENT" = push ] && [ "$REF_TYPE" = branch ]; then
+              yes "$on_push" || { deploy=no; why="a push to a branch only deploys when ON_PUSH=yes in deploy/deploy.conf"; }
+              production=no
+            fi
+            msg=$(git log -1 --format=%B)
+            case "$msg" in *"[skip deploy]"*) deploy=no; why="[skip deploy] in the commit message" ;; esac
+            pick=$(printf %s "$msg" | sed -n 's/.*\[deploy \([a-z, ]*\)\].*/\1/p' | head -n 1)
+            if [ -n "$pick" ]; then targets=$(printf %s "$pick" | tr ',' ' '); why="[deploy $pick] in the commit message"; fi
+          fi
+          has() { case " $targets " in *" $1 "*) yes "$deploy" && echo true || echo false ;; *) echo false ;; esac; }
+          d=false; yes "$deploy" && d=true
+          p=false; yes "$production" && p=true
+          { echo "deploy=$d"; echo "aws=$(has aws)"; echo "azure=$(has azure)"; echo "production=$p"; } >> "$GITHUB_OUTPUT"
+          echo "Deploy: $d (targets: ${targets:-none}; production: $p). Decided by $why." | tee -a "$GITHUB_STEP_SUMMARY"
+

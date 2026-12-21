@@ -1,0 +1,63 @@
+  deploy-azure-@@ENV@@:
+    needs: @@NEEDS@@
+    if: @@IF@@
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: @@ENV@@
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      CONTAINER_APP: ${{ vars.CONTAINER_APP }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app
+          path: deploy
+@@FETCH@@
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Build and push the image
+        id: image
+        env:
+          ACR_NAME: ${{ vars.ACR_NAME }}
+          REPOSITORY: ${{ vars.ACR_REPOSITORY }}
+        run: |
+          set -eu
+          az acr login --name "$ACR_NAME"
+          image="$ACR_NAME.azurecr.io/$REPOSITORY:$GITHUB_SHA"
+          docker build -f deploy/Dockerfile -t "$image" .
+          docker push "$image"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: Remember what is running now
+        id: previous
+        run: |
+          set -eu
+          az extension add --name containerapp --yes
+          prev=$(az containerapp show --name "$CONTAINER_APP" --resource-group "$AZURE_RESOURCE_GROUP" --query "properties.template.containers[0].image" --output tsv)
+          echo "image=$prev" >> "$GITHUB_OUTPUT"
+      - name: Deploy
+        id: deploy
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          set -eu
+          echo "started=true" >> "$GITHUB_OUTPUT"
+          az containerapp update --name "$CONTAINER_APP" --resource-group "$AZURE_RESOURCE_GROUP" --image "$IMAGE" > /dev/null
+@@HEALTH@@
+      - name: Roll back to the previous version
+        if: failure() && steps.deploy.outputs.started == 'true' && steps.previous.outputs.image != ''
+        env:
+          PREVIOUS: ${{ steps.previous.outputs.image }}
+        run: |
+          set -eu
+          echo "Deployment or health check failed; restoring $PREVIOUS"
+          az containerapp update --name "$CONTAINER_APP" --resource-group "$AZURE_RESOURCE_GROUP" --image "$PREVIOUS" > /dev/null
+
