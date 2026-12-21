@@ -171,3 +171,13 @@ test('sdlc.sh finds specify, claude and JAVA_HOME even when the terminal PATH ha
   const none = spawnSync('/bin/sh', [join(proj, 'sdlc.sh')], { encoding: 'utf8', env: { HOME: mkdtempSync(join(tmpdir(), 'h2-')), PATH: '/usr/bin:/bin' } });
   assert.equal(none.status, 127);
 });
+
+test('the unattended deploy step cannot look like a pending approval: it only writes deploy.md', () => {
+  const ov = read(join(OV, 'speckit.yml'));
+  const step = ov.slice(ov.indexOf('id: sdlc-deploy'));
+  assert.match(step, /unattended workflow run/);
+  assert.match(step, /do not commit, push, merge or deploy/i);
+  const d = read(join(EXT, 'deploy.md'));
+  assert.match(d, /Unattended run/);
+  assert.match(d, /Commands for a person to run/);
+});

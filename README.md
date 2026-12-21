@@ -72,6 +72,8 @@ Run `/speckit-constitution` once per project before the first run. The overlay d
 
 What `speckit` runs once overlaid: specify, clarify, spec gate, plan, UX design, threats, plan gate, tasks, AC check, analyze, implement, AC check, review, UX review, test, deploy gate, deploy. `bugfix` gets review and test added after Spec Kit's own bug test. UX steps write `No screens` and pass when the feature has no UI.
 
+**Deploy never ships anything.** The only approval is the deploy gate before the last step, and it needs a real terminal. The last step only writes `specs/<feature>/deploy.md`, ending with the commands a person runs to branch, commit, push and open the pull request. It does not commit, push, merge or deploy, and it does not wait for an answer: the run reports "completed" when `deploy.md` is written. Spec Kit cannot pause a headless step to ask, so any question in that step's output is only text.
+
 ### Unattended runs, gates and what to expect
 
 - **Approving gates without a terminal.** Spec Kit's own gates take their verdict as an input: `specify workflow resume <run-id> -i speckit_review_spec_verdict=approve` (and `speckit_review_plan_verdict`). Our deploy gate can only be approved in a real terminal (`specify workflow resume <run-id>`), because an overlay cannot declare an input. That suits a deploy approval.

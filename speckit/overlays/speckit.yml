@@ -86,7 +86,7 @@ edits:
     step:
       id: sdlc-approve-deploy
       type: gate
-      message: "Approve preparing the deployment. Nothing is pushed, merged or published without a further yes."
+      message: "Approve preparing the deployment notes. The next step only writes specs/<feature>/deploy.md. It never commits, pushes, merges or deploys; a person runs the commands it lists."
       options:
         - approve
         - reject
@@ -97,4 +97,4 @@ edits:
       command: speckit.sdlc.deploy
       integration: "{{ inputs.integration }}"
       input:
-        args: "{{ inputs.spec }}"
+        args: "This is an unattended workflow run and nobody can answer questions. Do not ask for approval and do not commit, push, merge or deploy anything. Only write specs/<feature>/deploy.md, ending with the commands a person should run. Feature: {{ inputs.spec }}"
