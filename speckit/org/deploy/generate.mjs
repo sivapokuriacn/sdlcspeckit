@@ -4,6 +4,7 @@
 // Node 20, no dependencies. Used by install.sh; also importable (see tests/deploy.test.mjs).
 //   node generate.mjs <project> --clouds aws,azure --packaging jar|war|ear|auto [--artifactory yes|no] [--java 21] [--build gradle|maven|auto]
 // The workflow starts with a marker line; it is rewritten only while that marker is there, so a file you took over is never touched.
+import { realpathSync as __rp } from 'node:fs';   // compare real paths: a project under a symlink (macOS /tmp) still runs
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -125,7 +126,7 @@ export function generate(project, opts = {}) {
   return result;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && __rp(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = process.argv.slice(2);
   const opt = (n, d) => (a.includes(n) ? a[a.indexOf(n) + 1] : d);
   const project = a[0] && !a[0].startsWith('--') ? a[0] : null;

@@ -10,6 +10,11 @@ edits:
         args: "This is an unattended workflow run and nobody can answer questions. Do not ask questions and do not ask for approval or confirmation: decide, write your decision and its reason into your output file, and finish. Feature: {{ inputs.spec }}"
   - insert_after: specify
     step:
+      id: sdlc-memory-load
+      type: shell
+      run: node .specify/extensions/sdlc/memory.mjs load
+  - insert_after: specify
+    step:
       id: sdlc-clarify
       command: speckit.clarify
       integration: "{{ inputs.integration }}"
@@ -111,3 +116,42 @@ edits:
       integration: "{{ inputs.integration }}"
       input:
         args: "This is an unattended workflow run and nobody can answer questions. Do not ask for approval and do not commit, push, merge or deploy anything. Only write specs/<feature>/deploy.md, ending with the commands a person should run. Feature: {{ inputs.spec }}"
+  - insert_after: implement
+    step:
+      id: sdlc-monitor-propose
+      command: speckit.sdlc.monitor
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "This is an unattended workflow run and nobody can answer questions. Do not ask questions and do not ask for approval or confirmation: write the proposals file and finish. Edit neither .specify/monitor.yml nor any workflow. Feature: {{ inputs.spec }}"
+  - insert_after: implement
+    step:
+      id: sdlc-memory-propose
+      command: speckit.sdlc.memory
+      integration: "{{ inputs.integration }}"
+      input:
+        args: "This is an unattended workflow run and nobody can answer questions. Do not ask questions and do not ask for approval or confirmation: write the proposals file and finish. Edit nothing under .specify/memory. Feature: {{ inputs.spec }}"
+  - insert_after: implement
+    step:
+      id: sdlc-approve-memory
+      type: gate
+      verdict_input: sdlc_approve_memory_verdict
+      message: "Approve what this run learned: the proposals in specs/<feature>/memory-proposals.md (added to .specify/memory/) and the checks in specs/<feature>/monitor-proposals.yml (added to .specify/monitor.yml). Read them first; reject skips both. Nothing is committed: you review the git diff."
+      options:
+        - approve
+        - reject
+      on_reject: skip
+  - insert_after: implement
+    step:
+      id: sdlc-memory-promote
+      type: shell
+      run: node .specify/extensions/sdlc/memory.mjs promote --verdict "{{ steps.sdlc-approve-memory.output.choice }}"
+  - insert_after: implement
+    step:
+      id: sdlc-monitor-apply
+      type: shell
+      run: '[ ! -f .specify/extensions/monitor/run.mjs ] || node .specify/extensions/monitor/run.mjs apply --verdict "{{ steps.sdlc-approve-memory.output.choice }}"'
+  - insert_after: implement
+    step:
+      id: sdlc-agent-refresh
+      type: shell
+      run: '[ ! -f .specify/extensions/agent/agent.mjs ] || { node .specify/extensions/agent/agent.mjs card && node .specify/extensions/agent/agent.mjs peers; }'

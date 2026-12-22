@@ -4,6 +4,7 @@
 // Builds the app (tests are skipped here; CI runs them), copies the file to deploy/app.<packaging>, builds deploy/Dockerfile into an
 // image, runs it as container `sdlc-local-<folder>`, waits for the health URL and prints the address. --stop removes the container.
 // Without Docker a jar can still run with `java -jar` (--no-docker); a war or ear needs Docker (Tomcat or WildFly).
+import { realpathSync as __rp } from 'node:fs';   // compare real paths: a project under a symlink (macOS /tmp) still runs
 import { existsSync, readFileSync, readdirSync, copyFileSync, mkdirSync, statSync } from 'node:fs';
 import { join, basename, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -96,4 +97,4 @@ async function main() {
   if (child) await new Promise((r) => child.on('exit', r));
   return 0;
 }
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main().then((c) => process.exit(c));
+if (process.argv[1] && __rp(process.argv[1]) === fileURLToPath(import.meta.url)) main().then((c) => process.exit(c));

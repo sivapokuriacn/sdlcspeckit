@@ -31,7 +31,7 @@ test('overlays extend Spec Kit workflows, only anchor on real Spec Kit step ids,
     assert.ok(base[ext], `${f}: extends ${ext}`);
     for (const a of refs(y, 'insert_after')) assert.ok(base[ext].includes(a), `${f}: anchor ${a} is not a Spec Kit step`);
     for (const c of refs(y, 'command')) assert.ok([...own, ...core].includes(c), `${f}: unknown command ${c}`);
-    for (const r of refs(y, 'run')) assert.match(r, /^node \.specify\/extensions\/sdlc\/(analyze-ac|verdict)\.mjs /, `${f}: ${r}`);
+    for (const r of refs(y, 'run')) assert.match(r, /^node \.specify\/extensions\/sdlc\/(analyze-ac|verdict|memory)\.mjs|\[ ! -f \.specify\/extensions\/monitor\/run\.mjs \] \|\| node \.specify\/extensions\/monitor\/run\.mjs |\[ ! -f \.specify\/extensions\/agent\/agent\.mjs \] \|\| \{ node \.specify\/extensions\/agent\/agent\.mjs card && node \.specify\/extensions\/agent\/agent\.mjs peers; \}/, `${f}: ${r}`);
   }
 });
 test('no wildcard tool lists and no dependencies', () => {
@@ -83,6 +83,8 @@ function stub(good) {
   writeFileSync(join(bin, 'claude'), `#!/bin/sh
 F=specs/001-todo; mkdir -p $F .specify tests
 case "$*" in
+ *sdlc-monitor*) printf '# No new checks.\\n' > $F/monitor-proposals.yml;;
+ *sdlc-memory*) printf 'No proposals.\\n' > $F/memory-proposals.md;;
  *speckit-specify*) echo '{"feature_directory":"specs/001-todo"}' > .specify/feature.json; printf -- '- AC-001-1-1 A user can add a todo\\n' > $F/spec.md;;
  *speckit-tasks*) printf -- '- [ ] T1 Playwright test AC-001-1-1\\n' > $F/tasks.md;;
  *speckit-implement*) ${good ? `printf "test('AC-001-1-1 adds', ()=>{});\\n" > tests/a.spec.ts` : 'true'};;
@@ -101,15 +103,22 @@ test('composed speckit workflow runs every step in order and pauses at the deplo
   const { sh } = installed();
   const r = sh(RUN, { PATH: `${stub(true)}:${process.env.PATH}` });
   const steps = [...r.stdout.matchAll(/\[([a-z-]+)\]/g)].map((m) => m[1]);
-  assert.deepEqual(steps, ['specify', 'sdlc-context', 'sdlc-clarify', 'review-spec', 'plan', 'sdlc-ux-design', 'sdlc-threats', 'review-plan', 'tasks', 'sdlc-ac-gate-tasks', 'sdlc-analyze', 'implement', 'sdlc-ac-gate-tests', 'sdlc-review', 'sdlc-review-verdict', 'sdlc-ux-review', 'sdlc-ux-verdict', 'sdlc-test', 'sdlc-test-verdict', 'sdlc-smoke', 'sdlc-smoke-verdict', 'sdlc-approve-deploy']);
+  assert.deepEqual(steps, ['specify', 'sdlc-context', 'sdlc-memory-load', 'sdlc-clarify', 'review-spec', 'plan', 'sdlc-ux-design', 'sdlc-threats', 'review-plan', 'tasks', 'sdlc-ac-gate-tasks', 'sdlc-analyze', 'implement', 'sdlc-ac-gate-tests', 'sdlc-review', 'sdlc-review-verdict', 'sdlc-ux-review', 'sdlc-ux-verdict', 'sdlc-test', 'sdlc-test-verdict', 'sdlc-smoke', 'sdlc-smoke-verdict', 'sdlc-approve-deploy']);
   assert.match(r.stdout, /Status: paused/);
 });
-test('the deploy gate is approved with -i sdlc_approve_deploy_verdict=approve, and without it still waits (stub claude)', { skip: !SPECIFY && 'specify not installed' }, () => {
-  const { sh } = installed();
+test('the deploy and memory gates are approved with their verdict inputs, and without them still wait (stub claude)', { skip: !SPECIFY && 'specify not installed' }, () => {
+  const { sh, d } = installed();
   const env = { PATH: `${stub(true)}:${process.env.PATH}` };
   const r = sh([...RUN, '-i', 'sdlc_approve_deploy_verdict=approve'], env);
-  assert.match(r.stdout, /\[sdlc-approve-deploy\][\s\S]*\[sdlc-deploy\]/);
-  assert.match(r.stdout, /Status: completed/);
+  assert.match(r.stdout, /\[sdlc-approve-deploy\][\s\S]*\[sdlc-deploy\][\s\S]*\[sdlc-monitor-propose\][\s\S]*\[sdlc-memory-propose\][\s\S]*\[sdlc-approve-memory\]/);
+  assert.match(r.stdout, /Status: paused/); assert.doesNotMatch(r.stdout, /\[sdlc-memory-promote\]/);   // waits for a person at the memory gate
+  const all = sh([...RUN, '-i', 'sdlc_approve_deploy_verdict=approve', '-i', 'sdlc_approve_memory_verdict=approve'], env);
+  assert.match(all.stdout, /\[sdlc-approve-memory\][\s\S]*\[sdlc-memory-promote\][\s\S]*\[sdlc-monitor-apply\]/);
+  assert.match(all.stdout, /Status: completed/);
+  // the gate's answer reaches the promote step through the engine's template (not an empty string)
+  const runs = join(d, '.specify/workflows/runs'); const run = readdirSync(runs).map((n) => JSON.parse(read(join(runs, n, 'state.json')))).find((x) => x.status === 'completed');
+  const out = run.step_results['sdlc-memory-promote'].output.stdout;
+  assert.match(out, /promoted 0, retired 0/); assert.doesNotMatch(out, /verdict is/);
   const w = sh(RUN, env);
   assert.match(w.stdout, /Status: paused/); assert.doesNotMatch(w.stdout, /\[sdlc-deploy\]/);
 });

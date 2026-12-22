@@ -4,6 +4,7 @@
 //   node .specify/extensions/sdlc/deploy-config.mjs --deploy no           build and test only
 //   node .specify/extensions/sdlc/deploy-config.mjs --deploy yes --targets aws,azure --production yes --on-push no
 // Then commit deploy/deploy.conf with your change. Comments in the file are kept.
+import { realpathSync as __rp } from 'node:fs';   // compare real paths: a project under a symlink (macOS /tmp) still runs
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,4 +47,4 @@ function main() {
   console.log(`DEPLOY=${c.DEPLOY}  TARGETS=${c.TARGETS}  PRODUCTION=${c.PRODUCTION}  ON_PUSH=${c.ON_PUSH}`);
   return 0;
 }
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exit(main());
+if (process.argv[1] && __rp(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main());

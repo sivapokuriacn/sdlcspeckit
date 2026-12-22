@@ -1,7 +1,7 @@
 #!/bin/sh
 # One script to bring the SDLC framework into a project folder.
 #
-# Usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,react,python] [--mcp atlassian,sharepoint] [--deploy aws,azure|none] [--packaging jar|war|ear] [--artifactory yes|no] [--spec "what to build"] [npm-package ...]
+# Usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,react,python] [--mcp atlassian,sharepoint] [--deploy aws,azure|none] [--packaging jar|war|ear] [--artifactory yes|no] [--monitor yes|no] [--agent yes|no] [--spec "what to build"] [npm-package ...]
 #   ./install.sh ~/work/todo --install-prereqs
 #   ./install.sh ~/work/hello-api --install-prereqs --stack java
 #   ./install.sh ~/work/todo --install-prereqs --spec "A todo app: add, finish and delete todos"
@@ -21,6 +21,8 @@
 #      A failure here only warns; the rest of the setup carries on, and leftovers are listed at the end.
 #   3. adds Spec Kit's bugfix workflow and bug extension
 #   4. installs OUR extension, preset and overlays (a rerun removes and re-adds them, so it updates)
+#   5d. seeds .specify/memory/ (app-card, decisions, lessons, runbook, integrations): the app's long-term memory, loaded at the start of a
+#      run and extended at the end after a person approves the proposals (gate sdlc-approve-memory); node .specify/extensions/sdlc/memory.mjs
 #   5c. Java projects: asks where to deploy (AWS, Azure, or local only), writes deploy/Dockerfile for the war/ear/jar, and for a cloud
 #      a GitHub Actions workflow (.github/workflows/deploy.yml: build, test, container image, deploy to dev, health check, then production)
 #      and .specify/deploy-setup.md; --deploy aws,azure|none, --packaging jar|war|ear (default: detected), --artifactory yes|no
@@ -67,10 +69,10 @@ fi
 
 if [ "$PROJECT_MODE" = 1 ]; then APP="$HERE"
 else APP="${1:?usage: ./install.sh <app-folder> [--install-prereqs] [--stack java,node,react,python] [--spec \"what to build\"] [npm-package ...]}"; shift; fi
-DEPLOY=""; DEPLOY_EXPLICIT=0; PACKAGING=""; ARTIFACTORY=""; ARTIFACTORY_EXPLICIT=0
+MONITOR=""; MONITOR_EXPLICIT=0; AGENT=""; AGENT_EXPLICIT=0; DEPLOY=""; DEPLOY_EXPLICIT=0; PACKAGING=""; ARTIFACTORY=""; ARTIFACTORY_EXPLICIT=0
 SPEC=""; PKGS=""; PREREQS=0; MCP=""; MCP_EXPLICIT=0; PW=auto; STACKS=""; EXPLICIT=0; ASK=0
 while [ $# -gt 0 ]; do
-  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; --mcp) MCP_EXPLICIT=1; MCP="$(printf %s "${2:?--mcp needs a list: atlassian,sharepoint or none}" | tr ',' ' ')"; shift 2 ;; --ask-stack) ASK=1; shift ;; --deploy) DEPLOY_EXPLICIT=1; DEPLOY="$(printf %s "${2:?--deploy needs a list: aws,azure or none}" | tr ',' ' ')"; shift 2 ;; --packaging) PACKAGING="${2:?--packaging needs jar, war or ear}"; shift 2 ;; --artifactory) ARTIFACTORY="${2:?--artifactory needs yes or no}"; ARTIFACTORY_EXPLICIT=1; shift 2 ;; --playwright) PW=yes; EXPLICIT=1; STACKS="$STACKS node"; shift ;; --java) EXPLICIT=1; STACKS="$STACKS java"; shift ;; --stack) EXPLICIT=1; STACKS="$STACKS $(printf %s "${2:?--stack needs a list, for example java,node}" | tr ',' ' ')"; shift 2 ;; --no-playwright) PW=no; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
+  case "$1" in --spec) SPEC="${2:?--spec needs a description}"; shift 2 ;; --install-prereqs) PREREQS=1; shift ;; --no-update) shift ;; --mcp) MCP_EXPLICIT=1; MCP="$(printf %s "${2:?--mcp needs a list: atlassian,sharepoint or none}" | tr ',' ' ')"; shift 2 ;; --ask-stack) ASK=1; shift ;; --deploy) DEPLOY_EXPLICIT=1; DEPLOY="$(printf %s "${2:?--deploy needs a list: aws,azure or none}" | tr ',' ' ')"; shift 2 ;; --packaging) PACKAGING="${2:?--packaging needs jar, war or ear}"; shift 2 ;; --artifactory) ARTIFACTORY="${2:?--artifactory needs yes or no}"; ARTIFACTORY_EXPLICIT=1; shift 2 ;; --monitor) MONITOR="${2:?--monitor needs yes or no}"; MONITOR_EXPLICIT=1; shift 2 ;; --agent) AGENT="${2:?--agent needs yes or no}"; AGENT_EXPLICIT=1; shift 2 ;; --playwright) PW=yes; EXPLICIT=1; STACKS="$STACKS node"; shift ;; --java) EXPLICIT=1; STACKS="$STACKS java"; shift ;; --stack) EXPLICIT=1; STACKS="$STACKS $(printf %s "${2:?--stack needs a list, for example java,node}" | tr ',' ' ')"; shift 2 ;; --no-playwright) PW=no; shift ;; *) PKGS="$PKGS $1"; shift ;; esac
 done
 SPECIFY_VERSION="${SPECIFY_VERSION:-1.5.1}"   # the version this framework was tested with
 say() { printf '\n== %s\n' "$*"; }
@@ -359,8 +361,8 @@ specify preset add --dev "$HERE/speckit/preset"
 # The deploy gate takes its verdict from a workflow input, which Spec Kit needs declared in the base workflow (an overlay cannot).
 OVL="$HERE/speckit/overlays/speckit.yml"
 if ! node "$HERE/speckit/org/declare-verdict-input.mjs" .; then
-  echo "The deploy gate will need a terminal (the verdict input could not be declared); installing the overlay without it."
-  OVL="$(mktemp -d)/speckit.yml"; grep -v 'verdict_input: sdlc_approve_deploy_verdict' "$HERE/speckit/overlays/speckit.yml" > "$OVL"
+  echo "The deploy and memory gates will need a terminal (their verdict inputs could not be declared); installing the overlay without them."
+  OVL="$(mktemp -d)/speckit.yml"; grep -v 'verdict_input: sdlc_approve_' "$HERE/speckit/overlays/speckit.yml" > "$OVL"
 fi
 specify workflow overlay add "$OVL"
 [ -f .specify/workflows/overlays/bugfix/sdlc-bugfix.yml ] && specify workflow overlay remove bugfix sdlc-bugfix
@@ -465,6 +467,36 @@ for f in "$HERE"/speckit/org/rules/*.md; do
   else rm -f ".specify/rules/$r.md"; fi
 done
 rmdir .specify/rules 2>/dev/null || true
+# Long-term memory (committed): app-card, decisions, lessons, runbook, integrations. Created once; files you edited are never touched.
+node .specify/extensions/sdlc/memory.mjs init --app "$(basename "$APP")" || echo "Warning: .specify/memory/ could not be seeded."
+
+# ---- monitor: scheduled checks that open labelled GitHub issues (any language) ----
+if [ "$MONITOR_EXPLICIT" != 1 ]; then
+  if [ -f .specify/sdlc-monitor ] && [ "$ASK" != 1 ]; then MONITOR=yes
+  elif [ -t 0 ]; then
+    printf 'Add the monitor (scheduled health and CI checks that open GitHub issues when something trips)? [Y/n] '; read -r ans
+    case "$ans" in n|N|no|NO) MONITOR=no ;; *) MONITOR=yes ;; esac
+  fi
+fi
+case "$MONITOR" in
+  yes) node "$HERE/speckit/org/monitor/generate.mjs" . || echo "Warning: the monitor files could not be written." ;;
+  no) echo "Monitor: not added (rerun with --monitor yes to add it)." ;;
+  *) echo "Monitor: not set up (no terminal to ask). Rerun with --monitor yes." ;;
+esac
+
+# ---- application agent: triages incidents, reproduces with a failing test, opens a pull request (never merges or deploys) ----
+if [ "$AGENT_EXPLICIT" != 1 ]; then
+  if [ -f .specify/sdlc-agent ] && [ "$ASK" != 1 ]; then AGENT=yes
+  elif [ -t 0 ]; then
+    printf 'Add the application agent (wakes on monitor issues and failed CI, proposes fixes as pull requests, never merges)? [y/N] '; read -r ans
+    case "$ans" in y|Y|yes|YES) AGENT=yes ;; *) AGENT=no ;; esac
+  fi
+fi
+case "$AGENT" in
+  yes) node "$HERE/speckit/org/agent/generate.mjs" . || echo "Warning: the agent files could not be written." ;;
+  no) echo "Agent: not added (rerun with --agent yes to add it)." ;;
+  *) echo "Agent: not set up (no terminal to ask). Rerun with --agent yes." ;;
+esac
 
 # ---- deploy: local container run, and (if chosen) a GitHub Actions pipeline to AWS and Azure ----
 if has java; then
@@ -604,7 +636,7 @@ if [ -n "$SPEC" ]; then
     claude -p "/speckit-constitution Project: $SPEC. Keep principles short." </dev/null && touch .specify/.constitution-done
   }
   specify workflow run speckit -i integration=claude -i spec="$SPEC"
-  echo "If the run paused at a gate: ./sdlc.sh workflow resume <run-id> -i speckit_review_spec_verdict=approve   (or speckit_review_plan_verdict, or sdlc_approve_deploy_verdict for the deploy-notes gate)"
+  echo "If the run paused at a gate: ./sdlc.sh workflow resume <run-id> -i speckit_review_spec_verdict=approve   (or speckit_review_plan_verdict, or sdlc_approve_deploy_verdict for the deploy-notes gate, sdlc_approve_memory_verdict for the memory gate)"
   exit 0
 fi
 

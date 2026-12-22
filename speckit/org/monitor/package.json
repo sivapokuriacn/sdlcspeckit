@@ -1,0 +1,8 @@
+{
+  "name": "sdlc-monitor",
+  "private": true,
+  "type": "module",
+  "description": "Optional drivers for the monitor's kafka and db probes. The runner, http, ci and mq (RabbitMQ) probes need nothing installed.",
+  "engines": { "node": ">=20" },
+  "dependencies": { "kafkajs": "2.2.4", "pg": "8.23.1" }
+}

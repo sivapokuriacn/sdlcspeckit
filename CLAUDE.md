@@ -5,7 +5,7 @@ This repo only adds to GitHub Spec Kit. It never copies Spec Kit's own commands,
 - `speckit/extension/` is a Spec Kit extension (id `sdlc`): UX, threats, review, test, deploy and AC-gate commands, plus 3 scripts.
 - `speckit/preset/` appends our test rules (any language; Playwright rules for web UIs) to Spec Kit's own spec template, plan, tasks, implement and bug-fix.
 - `speckit/overlays/` insert steps into Spec Kit's own `speckit` and `bugfix` workflows. Overlay anchors must be Spec Kit's step ids. We ship no workflow of our own.
-- `speckit/org/` is our organization content, not a Spec Kit concept: constitution and guides seeds, per-stack `rules/`, MCP server definitions in `mcp/` and the `deploy/` generator (GitHub Actions pipeline and Dockerfiles for AWS and Azure). `install.sh` copies or merges them into projects; `specify` never reads this folder.
+- `speckit/org/` is our organization content, not a Spec Kit concept: constitution and guides seeds, per-stack `rules/`, MCP server definitions in `mcp/` the `deploy/` generator (GitHub Actions pipeline and Dockerfiles for AWS and Azure) the `agent/` application agent generator, and the `monitor/` runner, probes and workflow generator (its `package.json` lists optional drivers for the target app, never this repo). `install.sh` copies or merges them into projects; `specify` never reads this folder.
 - Edit these files directly. There is no build step and no generated output.
 
 Rules:
