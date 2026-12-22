@@ -37,7 +37,7 @@ export function validate(cfg) {
     else if (k === 'auto_close' ? typeof v !== 'boolean' : !(Number.isInteger(v) && v >= 0)) e.push(`limits.${k} must be ${k === 'auto_close' ? 'true or false' : 'a whole number >= 0'}`);
   }
   const envs = cfg.environments;
-  if (!isObj(envs) || !Object.keys(envs).length) e.push('environments: at least one (for example dev, prod)');
+  if (!isObj(envs) || !Object.keys(envs).length) e.push('environments: at least one (for example dev, production: the same names as the Deploy workflow environments)');
   else for (const [n, v] of Object.entries(envs)) {
     if (!NAME.test(n)) e.push(`environments.${n}: use lowercase letters, digits and dashes`);
     if (v !== null && !isObj(v)) { e.push(`environments.${n} must be a map (or empty)`); continue; }

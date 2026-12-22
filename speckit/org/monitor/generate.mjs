@@ -35,7 +35,7 @@ limits:
   auto_close: false
 environments:
   dev: {}
-  prod: {}
+  production: {}
 checks:
   - name: health
     probe: http
