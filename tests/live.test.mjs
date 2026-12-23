@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { liveCheck, format, repoFromRemote } from '../speckit/extension/live-check.mjs';
 import { install as mon } from '../speckit/org/monitor/generate.mjs';
-import { install as agent } from '../speckit/org/agent/generate.mjs';
+import { generate } from '../speckit/org/deploy/generate.mjs';
+import { install as agent, starter } from '../speckit/org/agent/generate.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
@@ -21,7 +22,7 @@ const fakeApi = (state) => async (url) => { const p = new URL(url).pathname.repl
   if (p === '/actions/variables') return send({ variables: state.vars.map((name) => ({ name })) }); if (/^\/environments\/\w+\/variables$/.test(p)) return send({ variables: [] });
   if (p === '/actions/secrets') return state.secrets403 ? send({}, 403) : send({ secrets: state.secrets.map((name) => ({ name })) }); if (/^\/environments\/\w+\/secrets$/.test(p)) return send({ secrets: (state.envSecrets || []).map((name) => ({ name })) });
   if (p === '/labels') return send(state.labels.map((name) => ({ name }))); if (p === '/actions/permissions/workflow') return send({ can_approve_pull_request_reviews: true }); return send({}, 404); };
-const ALLVARS = ['AWS_ROLE_ARN', 'AWS_REGION', 'ECR_REPOSITORY', 'ECS_CLUSTER', 'ECS_SERVICE', 'APP_URL'];
+const ALLVARS = ['AWS_ROLE_ARN', 'APP_URL'];
 const by = (rows, re) => rows.find((r) => re.test(r.what));
 
 test('live-check: a fully prepared repository has nothing missing', async () => {
@@ -46,4 +47,20 @@ test('live-check: a reviewer mismatch and deploy turned off are reported; offlin
 test('live-check CLI runs offline, exits 1 on a gap and prints no token', () => {
   const d = project({ approvers: '[]' }); const r = spawnSync('node', [join(ROOT, 'speckit/extension/live-check.mjs'), '--offline'], { cwd: d, encoding: 'utf8', env: { ...process.env, GITHUB_TOKEN: TOKEN } });
   assert.equal(r.status, 1); assert.match(r.stdout, /names nobody/); assert.ok(!r.stdout.includes(TOKEN));
+});
+
+test('defaults: only the role (and APP_URL) are required; names default to the app, the region to us-east-1', async () => {
+  const d = project(); const st = { calls: [], envs: ['dev', 'production'], reviewers: ['alice'], vars: ['AWS_ROLE_ARN', 'APP_URL'], secrets: ['ANTHROPIC_API_KEY'], envSecrets: ['MONITOR_BASE_URL'], labels: ['monitor', 'agent-request'] };
+  const rows = await liveCheck({ root: d, repo: 'o/r', token: TOKEN, fetchImpl: fakeApi(st) }); assert.deepEqual(rows.filter((r) => r.status === 'MISSING'), [], format(rows)); assert.match(format(rows), /optional variables with defaults/);
+  const p = mkdtempSync(join(tmpdir(), 'My App-')); writeFileSync(join(p, 'build.gradle'), ''); generate(p, { clouds: ['aws'], packaging: 'war' });
+  const wf = readFileSync(join(p, '.github/workflows/deploy.yml'), 'utf8'); const slug = p.split('/').pop().toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+  assert.ok(wf.includes(`vars.ECR_REPOSITORY || '${slug}'`) && wf.includes(`vars.ECS_CLUSTER || '${slug}-dev'`) && wf.includes(`vars.ECS_CLUSTER || '${slug}-production'`) && wf.includes(`vars.ECS_SERVICE || '${slug}'`) && wf.includes("vars.AWS_REGION || 'us-east-1'")); assert.ok(!wf.includes('@@'));
+});
+test('defaults: the agent starter names the owner of the origin remote as production approver', () => {
+  const d = mkdtempSync(join(tmpdir(), 'own-')); spawnSync('git', ['init', '-q', d]); spawnSync('git', ['-C', d, 'remote', 'add', 'origin', 'https://github.com/acme-dev/app.git']);
+  assert.match(starter(d), /production: \[acme-dev\]/); assert.match(starter(mkdtempSync(join(tmpdir(), 'none-'))), /production: \[\]/);
+});
+test('live-check flags a monitor environment that is not a deploy environment (older installs used prod)', async () => {
+  const d = project(); const f = join(d, '.specify/monitor.yml'); writeFileSync(f, spawnSync('sed', ['-e', 's/^  production: {}/  prod: {}/', f], { encoding: 'utf8' }).stdout);
+  const rows = await liveCheck({ root: d, repo: 'o/r', token: TOKEN, offline: true }); assert.match(format(rows), /environment "prod" is not a deploy environment/);
 });

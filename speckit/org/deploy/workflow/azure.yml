@@ -9,7 +9,7 @@
       id-token: write
     env:
       AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
-      CONTAINER_APP: ${{ vars.CONTAINER_APP }}
+      CONTAINER_APP: ${{ vars.CONTAINER_APP || '@@APP@@' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +28,7 @@
         id: image
         env:
           ACR_NAME: ${{ vars.ACR_NAME }}
-          REPOSITORY: ${{ vars.ACR_REPOSITORY }}
+          REPOSITORY: ${{ vars.ACR_REPOSITORY || '@@APP@@' }}
         run: |
           set -eu
           az acr login --name "$ACR_NAME"

@@ -9,7 +9,9 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const VARS = { aws: ['AWS_ROLE_ARN', 'AWS_REGION', 'ECR_REPOSITORY', 'ECS_CLUSTER', 'ECS_SERVICE'], azure: ['AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID', 'AZURE_RESOURCE_GROUP', 'ACR_NAME', 'ACR_REPOSITORY', 'CONTAINER_APP'] };
+// required variables (no default); the generated workflow falls back to the app name (or us-east-1 for the region) for the optional ones
+const VARS = { aws: ['AWS_ROLE_ARN'], azure: ['AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID', 'AZURE_RESOURCE_GROUP', 'ACR_NAME'] };
+const DEFAULTED = { aws: ['AWS_REGION (us-east-1)', 'ECR_REPOSITORY (app name)', 'ECS_CLUSTER (app name-environment)', 'ECS_SERVICE (app name)'], azure: ['ACR_REPOSITORY (app name)', 'CONTAINER_APP (app name)'] };
 export function repoFromRemote(url) { const m = String(url).trim().match(/github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?$/); return m ? `${m[1]}/${m[2]}` : null; }
 const kv = (t, k) => (t.match(new RegExp(`^${k}=(.*)$`, 'm')) || [])[1]?.trim();
 
@@ -17,7 +19,7 @@ export async function liveCheck({ root, repo, token, offline = false, fetchImpl 
   const rows = []; const add = (status, what, fix = '') => rows.push({ status, what, fix });
   const read = (f) => (existsSync(join(root, f)) ? readFileSync(join(root, f), 'utf8') : null);
   // ---- local ----
-  const dep = read('.specify/sdlc-deploy'); const clouds = (dep && kv(dep, 'clouds') || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const dep = read('.specify/sdlc-deploy'); const clouds = (dep && kv(dep, 'clouds') || '').split(/[ ,]+/).map((s) => s.trim()).filter(Boolean);
   if (!clouds.length) add('MISSING', 'no cloud is chosen for deploy', 'rerun install.sh with --deploy aws (or azure)');
   else add('ok', `deploy targets: ${clouds.join(', ')}`);
   for (const f of ['.github/workflows/deploy.yml', '.github/workflows/monitor.yml', '.github/workflows/agent.yml', 'deploy/Dockerfile', 'deploy/deploy.conf']) {
@@ -35,6 +37,7 @@ export async function liveCheck({ root, repo, token, offline = false, fetchImpl 
   // environment names come from agent.yml (promotion.lower_environments / higher_environments), not from a fixed list
   const lower = agent?.promotion?.lower_environments || ['dev']; const higher = agent?.promotion?.higher_environments || ['production'];
   const deployEnvs = [...lower, ...higher]; const prodEnv = higher[0];
+  for (const e of envs) if (clouds.length && !deployEnvs.includes(e)) add('MISSING', `monitor.yml environment "${e}" is not a deploy environment (${deployEnvs.join(', ')}): its secrets would live in a separate GitHub environment`, `rename it in .specify/monitor.yml (older installs used "prod")`);
   if (monitor && !read('.specify/monitor.yml').includes('probe: http')) add('MISSING', 'monitor.yml has no http check', 'add a health check');
   if (offline || !token) { add('UNVERIFIED', 'GitHub was not checked', offline ? '(--offline)' : 'set GITHUB_TOKEN (read access; admin read for secrets, environments and settings)'); return rows; }
   // ---- GitHub ----
@@ -55,6 +58,7 @@ export async function liveCheck({ root, repo, token, offline = false, fetchImpl 
   const repoVars = names(await tryCall(`/repos/${repo}/actions/variables?per_page=100`, 'repository variables', 'needs read access to Actions variables'), 'variables');
   const envVars = {}; for (const e of have) envVars[e] = names(await tryCall(`/repos/${repo}/environments/${e}/variables?per_page=100`, `variables of ${e}`, ''), 'variables');
   for (const c of clouds) for (const v of VARS[c] || []) { const where = deployEnvs.filter((e) => have.includes(e)); const ok = repoVars.includes(v) || (where.length && where.every((e) => envVars[e]?.includes(v))); add(ok ? 'ok' : 'MISSING', `${v} ${ok ? 'is set' : 'is not set (repository, or in every deploy environment)'}`, `Settings > Secrets and variables > Actions > Variables (see .specify/deploy-setup.md)`); }
+  for (const c of clouds) add('ok', `optional variables with defaults, set them only to override: ${DEFAULTED[c].join(', ')}`);
   for (const e of deployEnvs.filter((x) => have.includes(x) && clouds.length)) { const ok = repoVars.includes('APP_URL') || envVars[e]?.includes('APP_URL'); add(ok ? 'ok' : 'MISSING', `APP_URL ${ok ? 'is set' : 'is not set'} for ${e} (the health check needs it)`, `set APP_URL in the ${e} environment`); }
   const repoSecrets = names(await tryCall(`/repos/${repo}/actions/secrets?per_page=100`, 'repository secrets (names only)', 'needs admin read access'), 'secrets');
   for (const s of ['ANTHROPIC_API_KEY', 'AGENT_GITHUB_TOKEN']) add(repoSecrets.includes(s) ? 'ok' : (s === 'AGENT_GITHUB_TOKEN' ? 'UNVERIFIED' : 'MISSING'), `secret ${s} ${repoSecrets.includes(s) ? 'is set' : 'is not set'}`, s === 'AGENT_GITHUB_TOKEN' ? 'optional but recommended: without it agent pull requests do not start CI' : 'the agent needs it to call the model');

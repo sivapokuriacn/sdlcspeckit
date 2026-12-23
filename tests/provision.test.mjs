@@ -1,0 +1,71 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import { provision, printOutputs, repoFromRemote, slug } from '../speckit/extension/provision-aws.mjs';
+import { generate } from '../speckit/org/deploy/generate.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const TEMPLATE = readFileSync(join(ROOT, 'speckit/org/deploy/aws/stack.yml'), 'utf8');
+const proj = () => { const d = mkdtempSync(join(tmpdir(), 'prov-')); mkdirSync(join(d, 'deploy/aws'), { recursive: true }); writeFileSync(join(d, 'deploy/aws/stack.yml'), TEMPLATE); return d; };
+const OUTS = [['AwsRoleArn', 'arn:aws:iam::111122223333:role/demo-dev-github-deploy'], ['AwsRegion', 'us-east-1'], ['EcrRepository', 'demo'], ['EcsCluster', 'demo-dev'], ['EcsService', 'demo'], ['AppUrl', 'http://demo-1.elb.amazonaws.com']].map(([OutputKey, OutputValue]) => ({ OutputKey, OutputValue }));
+function fakeAws(s = {}) {
+  const calls = []; const fn = (args) => { calls.push(args); const j = args.join(' '); const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' }); const no = (stderr = 'nope') => ({ status: 255, stdout: '', stderr });
+    if (j === '--version') return ok('aws-cli/2'); if (j.startsWith('sts get-caller-identity')) return s.signedOut ? no('Unable to locate credentials AKIAABCDEFGHIJKLMNOP') : ok('111122223333\n');
+    if (j.startsWith('configure get region')) return ok('us-east-1\n');
+    if (j.startsWith('cloudformation describe-stacks') && j.includes('Stacks[0].Outputs')) return ok(JSON.stringify(OUTS));
+    if (j.startsWith('cloudformation describe-stacks')) return s.stack ? ok(JSON.stringify(s.stack)) : no('does not exist');
+    if (j.startsWith('ec2 describe-vpcs')) return ok('vpc-1\n'); if (j.startsWith('ec2 describe-subnets')) return ok('subnet-a\tsubnet-b\n');
+    if (j.startsWith('iam list-open-id-connect-providers')) return ok(s.oidc ? 'arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com\n' : '\n');
+    if (j.startsWith('ecr describe-repositories')) return s.ecr ? ok('{}') : no('RepositoryNotFoundException');
+    if (j.startsWith('cloudformation deploy')) return ok('Successfully created/updated stack - demo-dev'); return no(`unexpected ${j}`); };
+  return { fn, calls };
+}
+const run = async (o, s) => { const out = []; const f = fakeAws(s); const code = await provision({ root: o.root, env: 'dev', repo: 'acme/demo', app: 'demo', region: 'us-east-1', aws: f.fn, log: (m) => out.push(m), err: (m) => out.push(m), ...o }); return { code, text: out.join('\n'), calls: f.calls, deploy: f.calls.find((c) => c[1] === 'deploy') }; };
+
+test('provision: an existing stack is skipped (no deploy call) and its values are printed', async () => {
+  const r = await run({ root: proj(), yes: true }, { stack: { StackStatus: 'CREATE_COMPLETE', Outputs: OUTS, Parameters: [] } });
+  assert.equal(r.code, 0); assert.equal(r.deploy, undefined); assert.match(r.text, /already exists .*provisioning skipped/); assert.match(r.text, /AWS_ROLE_ARN\s+arn:aws:iam::111122223333/); assert.match(r.text, /gh variable set ECS_CLUSTER --env dev --repo acme\/demo/); assert.match(r.text, /gh secret set MONITOR_BASE_URL/);
+});
+test('provision: a first run reads the default VPC, creates the stack with the right parameters, and prints the GitHub values', async () => {
+  const r = await run({ root: proj(), yes: true }, {});
+  assert.equal(r.code, 0, r.text); const p = r.deploy.join(' ');
+  for (const x of ['AppName=demo', 'EnvironmentName=dev', 'GitHubRepository=acme/demo', 'VpcId=vpc-1', 'SubnetIds=subnet-a,subnet-b', 'EcrRepositoryName=demo', 'CreateRepository=true', 'OidcProviderArn= ', 'CAPABILITY_NAMED_IAM', '--no-fail-on-empty-changeset', 'managed-by=sdlc-framework']) assert.ok(`${p} `.includes(x), `${x} in ${p}`);
+  assert.match(r.text, /a new GitHub OIDC provider/); assert.match(r.text, /APP_URL\s+http:\/\/demo-1/);
+});
+test('provision: reuses an existing OIDC provider and, for a later environment, an existing ECR repository', async () => {
+  const r = await run({ root: proj(), env: 'production', yes: true }, { oidc: true, ecr: true }); const p = r.deploy.join(' ');
+  assert.match(p, /CreateRepository=false/); assert.match(p, /OidcProviderArn=arn:aws:iam::111122223333:oidc-provider\/token\.actions\.githubusercontent\.com/); assert.match(r.text, /reusing ECR repository demo/);
+});
+test('provision: nothing is created without confirmation; --dry-run only prints; a failed first stack is explained', async () => {
+  let r = await run({ root: proj() }, {}); assert.equal(r.code, 1); assert.equal(r.deploy, undefined); assert.match(r.text, /Not confirmed/);
+  r = await run({ root: proj(), confirm: async () => true }, {}); assert.equal(r.code, 0); assert.ok(r.deploy);
+  r = await run({ root: proj(), dryRun: true }, {}); assert.equal(r.code, 0); assert.equal(r.deploy, undefined); assert.match(r.text, /Dry run/);
+  r = await run({ root: proj(), yes: true }, { stack: { StackStatus: 'ROLLBACK_COMPLETE', Parameters: [] } }); assert.equal(r.code, 1); assert.match(r.text, /delete-stack/);
+});
+test('provision: --update keeps the stack\'s own CreateRepository value; sign-in errors never show a key', async () => {
+  const r = await run({ root: proj(), update: true, yes: true }, { stack: { StackStatus: 'CREATE_COMPLETE', Parameters: [{ ParameterKey: 'CreateRepository', ParameterValue: 'true' }], Outputs: OUTS }, ecr: true }); assert.match(r.deploy.join(' '), /CreateRepository=true/);
+  const o = await run({ root: proj(), yes: true }, { signedOut: true }); assert.equal(o.code, 2); assert.match(o.text, /Not signed in/); assert.ok(!o.text.includes('AKIAABCDEFGHIJKLMNOP'));
+  assert.equal((await run({ root: mkdtempSync(join(tmpdir(), 'x-')), yes: true }, {})).code, 2);
+});
+test('helpers', () => { assert.equal(repoFromRemote('git@github.com:acme/app.git'), 'acme/app'); assert.equal(slug('My App_1'), 'my-app-1'); const o = []; printOutputs([], { env: 'dev', repo: 'a/b', log: (m) => o.push(m) }); assert.match(o[0], /no outputs/); });
+
+test('template: the role trusts only this repository and environment, the service starts at 0, outputs match what the script prints', () => {
+  assert.match(TEMPLATE, /token\.actions\.githubusercontent\.com:sub.*repo:\$\{GitHubRepository\}:environment:\$\{EnvironmentName\}/); assert.match(TEMPLATE, /DesiredCount: 0/);
+  assert.match(TEMPLATE, /DeletionPolicy: Retain\n\s+UpdateReplacePolicy: Retain/); assert.ok(!/Resource: '\*'[\s\S]{0,60}iam:/.test(TEMPLATE)); assert.ok(!/AdministratorAccess|iam:\*|cloudformation:/i.test(TEMPLATE), 'the deploy role has no admin, IAM or CloudFormation rights');
+  for (const k of ['AwsRoleArn', 'AwsRegion', 'EcrRepository', 'EcsCluster', 'EcsService', 'AppUrl']) assert.match(TEMPLATE, new RegExp(`^  ${k}:`, 'm'));
+  assert.match(TEMPLATE, /ServiceName: !Ref AppName/); assert.match(TEMPLATE, /service\/\$\{AppName\}-\$\{EnvironmentName\}\/\$\{AppName\}/); assert.match(TEMPLATE, /ClusterName: !Sub '\$\{AppName\}-\$\{EnvironmentName\}'/);
+});
+test('template passes cfn-lint when it is available (scratch install only, never a dependency)', () => {
+  const lint = process.env.CFN_LINT || '/private/tmp/claude-502/s/707336594693/scratchpad/cfn/bin/cfn-lint'; if (!existsSync(lint)) return;
+  const r = spawnSync(lint, [join(ROOT, 'speckit/org/deploy/aws/stack.yml')], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stdout + r.stderr);
+});
+test('deploy generator copies the template for aws only, keeps an owned copy, and the workflow starts a service with 0 tasks', () => {
+  const d = mkdtempSync(join(tmpdir(), 'gen-')); writeFileSync(join(d, 'build.gradle'), ''); generate(d, { clouds: ['aws'], packaging: 'jar' });
+  assert.equal(readFileSync(join(d, 'deploy/aws/stack.yml'), 'utf8'), TEMPLATE); assert.match(readFileSync(join(d, '.github/workflows/deploy.yml'), 'utf8'), /--desired-count "\$count"/); assert.match(readFileSync(join(d, '.specify/deploy-setup.md'), 'utf8'), /provision-aws\.mjs --env dev/);
+  writeFileSync(join(d, 'deploy/aws/stack.yml'), '# mine\n'); const r = generate(d, { clouds: ['aws'], packaging: 'jar' }); assert.equal(r.stackKept, true); assert.equal(readFileSync(join(d, 'deploy/aws/stack.yml'), 'utf8'), '# mine\n');
+  const e = mkdtempSync(join(tmpdir(), 'gen-')); writeFileSync(join(e, 'build.gradle'), ''); generate(e, { clouds: ['azure'], packaging: 'jar' }); assert.ok(!existsSync(join(e, 'deploy/aws/stack.yml')));
+});

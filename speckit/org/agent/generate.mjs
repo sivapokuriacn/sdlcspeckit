@@ -7,6 +7,7 @@
 import { realpathSync as __rp, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { loadConfig } from './lib/config.mjs';
 import { workflow, MARKER, allowedTools } from './workflow.mjs';
 import { main as agentMain } from './agent.mjs';
@@ -21,7 +22,9 @@ export function detectTests(project) {
   if (has(project, 'pyproject.toml', 'pytest.ini', 'requirements.txt')) c.push('pytest');
   return c.length ? c : ['npm test'];
 }
+const owner = (project) => { const u = spawnSync('git', ['-C', project, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).stdout || ''; return (u.match(/github\.com[:/]([A-Za-z0-9-]{1,39})\//) || [])[1] || ''; };
 export function starter(project) {
+  const who = owner(project);
   const app = basename(resolve(project)).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'app';
   return `# The application agent for ${app}. Commit this file; it is yours after the first install. NO tokens or secrets here: they are repository secrets.
 # Pause the agent: repository variable AGENT_ENABLED=false, or enabled: false below. Check this file: node .specify/extensions/agent/agent.mjs validate
@@ -45,7 +48,7 @@ ${detectTests(project).map((c) => `  - ${c}`).join('\n')}
 # Files the agent may never change, and public contracts a person must change. Remove this block's lines to use the built-in defaults.
 approvals:
   merge: human
-  production: []        # GitHub logins of the NAMED people who approve production, e.g. [alice, bob]. They must also be required reviewers of the production environment.
+  production: [${who}]        # DEFAULT: the owner of this repository's GitHub remote. Replace it with the NAMED people (GitHub logins) who approve production, e.g. [alice, bob]; an organization name is not a login. They must also be required reviewers of the production environment.
 promotion:
   lower_environments: [dev]
   higher_environments: [production]

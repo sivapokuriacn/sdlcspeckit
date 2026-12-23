@@ -6,7 +6,7 @@
 // The workflow starts with a marker line; it is rewritten only while that marker is there, so a file you took over is never touched.
 import { realpathSync as __rp } from 'node:fs';   // compare real paths: a project under a symlink (macOS /tmp) still runs
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -34,8 +34,8 @@ const fill = (s, v) => s.replace(/@@(\w+)@@/g, (m, k) => (k in v ? v[k] : m));
 // A line that is only a placeholder is replaced by its (possibly empty) block of lines.
 const block = (s, k, text) => s.replace(new RegExp(`^@@${k}@@\\n`, 'm'), text ? indent(text) : '');
 
-export function workflow({ clouds, packaging, build, artifactory, java = '21' }) {
-  const v = { PACKAGING: packaging, JAVA: java };
+export function workflow({ clouds, packaging, build, artifactory, java = '21', app = 'app' }) {
+  const v = { PACKAGING: packaging, JAVA: java, APP: app };
   let out = fill(frag('head.yml'), { ...v, CLOUDS: clouds.join(' '), OPTIONS: clouds.join(', ') });
   let b = fill(frag(build === 'maven' ? 'build-maven.yml' : 'build-gradle.yml'), v);
   b = block(b, 'PUBLISH', artifactory ? frag('publish-artifactory.yml') : '');
@@ -45,7 +45,7 @@ export function workflow({ clouds, packaging, build, artifactory, java = '21' })
     let prev = 'build';
     for (const env of ['dev', 'production']) {
       const cond = `needs.plan.outputs.deploy == 'true' && needs.plan.outputs.${cloud} == 'true'` + (env === 'production' ? " && needs.plan.outputs.production == 'true'" : '');
-      let j = fill(frag(`${cloud}.yml`), { ENV: env, NEEDS: `[plan, ${prev}]`, IF: cond });
+      let j = fill(frag(`${cloud}.yml`), { ENV: env, NEEDS: `[plan, ${prev}]`, IF: cond, APP: app });
       j = block(j, 'FETCH', artifactory ? frag('fetch-artifactory.yml') : '');
       j = block(j, 'HEALTH', health);
       out += j;
@@ -87,11 +87,12 @@ export function setupGuide({ clouds, packaging, artifactory }) {
     'Variables: `ARTIFACTORY_URL` (for example `https://company.jfrog.io/artifactory`), `ARTIFACTORY_REPO`, `ARTIFACTORY_USER`. Secret: `ARTIFACTORY_TOKEN` (an access token that can deploy to that repository). Set them as repository or organization variables and secrets so the build job (which has no environment) can read them.',
     'The build job uploads `deploy/app.' + packaging + '` to `<repo>/<project>/<tag>/app-<tag>.' + packaging + '` with its SHA-256; each deploy job downloads that exact file and checks the SHA-256 before building the image.', '');
   if (clouds.includes('aws')) L.push('## AWS (ECR and ECS Fargate)', '',
+    '**Shortcut:** `node .specify/extensions/sdlc/provision-aws.mjs --env dev` (then `--env production`) creates everything below from `deploy/aws/stack.yml` with your own AWS login, skips an environment whose stack already exists, and prints the values to set in GitHub. If the app already runs in AWS, skip it and set the variables by hand.', '',
     'Create once: an ECR repository, an ECS cluster and a Fargate service whose task definition already runs one container on port 8080 (the pipeline replaces its image), an ALB or other route for `APP_URL`, and an IAM role GitHub can assume through OIDC (identity provider `token.actions.githubusercontent.com`; trust it only for `repo:<owner>/<repo>:environment:dev` and `:environment:production`). The role needs ECR push, `ecs:DescribeServices`, `ecs:DescribeTaskDefinition`, `ecs:RegisterTaskDefinition`, `ecs:UpdateService` and `iam:PassRole` on the task roles.',
-    'Environment variables: `AWS_ROLE_ARN`, `AWS_REGION`, `ECR_REPOSITORY`, `ECS_CLUSTER`, `ECS_SERVICE`.', '');
+    'Environment variables: `AWS_ROLE_ARN` (required, no default), and optional with defaults: `AWS_REGION` (default `us-east-1`), `ECR_REPOSITORY` and `ECS_SERVICE` (default: the app name) and `ECS_CLUSTER` (default: `<app>-<environment>`). These defaults match what `provision-aws.mjs` creates.', '');
   if (clouds.includes('azure')) L.push('## Azure (ACR and Container Apps)', '',
     'Create once: a resource group, an Azure Container Registry, a Container Apps environment and a Container App listening on port 8080 with ingress enabled and a managed identity that can pull from the registry (role AcrPull), and a Microsoft Entra app registration with a federated credential for GitHub (subject `repo:<owner>/<repo>:environment:dev` and `:environment:production`). Give that app Contributor on the resource group and AcrPush on the registry.',
-    'Environment variables: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `ACR_NAME`, `ACR_REPOSITORY`, `AZURE_RESOURCE_GROUP`, `CONTAINER_APP`.', '');
+    'Environment variables: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `ACR_NAME`, `ACR_REPOSITORY`, `AZURE_RESOURCE_GROUP`, `ACR_NAME` (required, no default), and optional: `ACR_REPOSITORY`, `CONTAINER_APP` (each defaults to the app name).', '');
   L.push('## What was not tested', '',
     'The framework authors had no AWS, Azure or Artifactory account, so these workflows have not deployed anything. Run `dev` first and read the failing step, if any.');
   return L.join('\n') + '\n';
@@ -103,7 +104,8 @@ export function generate(project, opts = {}) {
   const packaging = opts.packaging && opts.packaging !== 'auto' ? opts.packaging : detectPackaging(project);
   if (!['jar', 'war', 'ear'].includes(packaging)) return { status: 'skipped', reason: `unsupported packaging ${packaging}` };
   const clouds = (opts.clouds || []).filter((c) => ['aws', 'azure'].includes(c));
-  const o = { clouds, packaging, build, artifactory: !!opts.artifactory, java: opts.java || '21' };
+  const app = basename(resolve(project)).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'app';
+  const o = { clouds, packaging, build, artifactory: !!opts.artifactory, java: opts.java || '21', app };
   const result = { status: 'written', build, packaging, clouds, files: [] };
   const wf = join(project, '.github', 'workflows', 'deploy.yml');
   const owned = clouds.length && existsSync(wf) && !readFileSync(wf, 'utf8').split('\n')[0].startsWith(MARKER);
@@ -117,6 +119,11 @@ export function generate(project, opts = {}) {
   const df = join(project, 'deploy', 'Dockerfile');
   if (existsSync(df) && !readFileSync(df, 'utf8').split('\n')[0].startsWith('# sdlc-generated')) result.dockerfileKept = true;
   else { mkdirSync(dirname(df), { recursive: true }); writeFileSync(df, readFileSync(join(HERE, `Dockerfile.${packaging}`), 'utf8')); result.files.push('deploy/Dockerfile'); }
+  if (clouds.includes('aws')) {
+    const st = join(project, 'deploy', 'aws', 'stack.yml');
+    if (existsSync(st) && !readFileSync(st, 'utf8').split('\n')[0].startsWith('# sdlc-generated')) result.stackKept = true;
+    else { mkdirSync(dirname(st), { recursive: true }); writeFileSync(st, readFileSync(join(HERE, 'aws', 'stack.yml'), 'utf8')); result.files.push('deploy/aws/stack.yml'); }
+  }
   mkdirSync(join(project, '.specify'), { recursive: true });
   if (clouds.length) { writeFileSync(join(project, '.specify', 'deploy-setup.md'), setupGuide(o)); result.files.push('.specify/deploy-setup.md'); }
   writeFileSync(join(project, '.specify', 'sdlc-deploy'), `build=${build}\npackaging=${packaging}\nclouds=${clouds.join(' ')}\nartifactory=${o.artifactory ? 'yes' : 'no'}\n`);

@@ -192,6 +192,39 @@ A database query must be one `SELECT` (or `WITH`) that returns one number; the r
 
 **Secrets** (repository secrets, never files): `ANTHROPIC_API_KEY`; `AGENT_GITHUB_TOKEN` (fine-grained, this repository only; with only the default `GITHUB_TOKEN`, pull requests are opened but GitHub does not start CI on them); optional `AGENT_PEER_TOKEN` (issues on peer repositories) and `AGENT_MCP_BASE_URL`. Kill switch: repository variable `AGENT_ENABLED=false` or `enabled: false`.
 
+## Creating the AWS resources: provision once, then deploy
+
+For a new app, `install.sh --deploy aws` also writes `deploy/aws/stack.yml`, a CloudFormation template for one environment: an ECR repository (first environment only), an ECS cluster, a Fargate service (0 tasks until the first deploy, with a placeholder image), an Application Load Balancer, security groups, a log group, the task roles, and the IAM role GitHub Actions assumes through OIDC (trusted only for your repository and that GitHub environment; no IAM, CloudFormation or admin rights). It uses the account's default VPC and HTTP unless you pass `--vpc-id`, `--subnet-ids` or `--certificate`.
+
+```
+aws sso login          # or any AWS CLI sign-in; the script never reads or prints credentials
+node .specify/extensions/sdlc/provision-aws.mjs --env dev
+node .specify/extensions/sdlc/provision-aws.mjs --env production
+```
+
+It shows the account, region and plan and asks before creating anything (`--yes` skips the question, `--dry-run` only prints). **If the stack `<app>-<env>` already exists it is skipped** (`--update` applies template changes), and its values are printed. **If the app already runs in AWS some other way, do not run it:** set the GitHub variables by hand and the Deploy workflow works as before. The script prints the six values (`AWS_ROLE_ARN`, `AWS_REGION`, `ECR_REPOSITORY`, `ECS_CLUSTER`, `ECS_SERVICE`, `APP_URL`) and the `gh variable set` / `gh secret set MONITOR_BASE_URL` commands for the GitHub environment; it does not set them for you. The stack names the cluster `<app>-<env>` and the service `<app>`, which are the workflow's defaults, so only `AWS_ROLE_ARN`, `APP_URL` and (outside `us-east-1`) `AWS_REGION` must be set; setting all six is harmless.
+
+It is not a step of the Deploy workflow on purpose: the pipeline's role must not be able to create IAM roles, and a role cannot create itself before it can be assumed. The ECR repository and the OIDC provider are kept (never deleted) if you delete a stack.
+
+## Pulling a newer framework into an existing project
+
+Run `./install.sh <app-folder>` again (add `--deploy aws --packaging war --monitor yes --agent yes` for what you want), then `git status` and `git diff`. Framework files are replaced; your files are not (see "Edit freely" in the install header). What to check afterwards:
+
+| Where | What | Default if you do nothing |
+|---|---|---|
+| `.specify/monitor.yml` | Environment names must equal the Deploy environments. Older installs wrote `prod`; change it to `production`. | New installs use `dev` and `production`. |
+| `.specify/agent.yml` | `approvals.production`: the people who approve production. | The owner of the repository's `origin` remote (a user login; replace it if the owner is an organization). |
+| `deploy/deploy.conf` | `DEPLOY`, `TARGETS`, `PRODUCTION`, `ON_PUSH`. | Seeded once; a push builds only, `ON_PUSH=no`. |
+| GitHub variable `AWS_ROLE_ARN` | The role GitHub assumes through OIDC. | None: required. |
+| GitHub variable `APP_URL` (per environment) and secret `MONITOR_BASE_URL` (per environment) | Where the health check and the monitor look. | None: required. |
+| GitHub variables `ECR_REPOSITORY`, `ECS_SERVICE`, `ECS_CLUSTER` | Names in AWS. | The app name for the first two (the folder name, lower case); `<app>-<environment>` for the cluster. These match `provision-aws.mjs`. |
+| GitHub variable `AWS_REGION` | The region. | `us-east-1` |
+| Azure variables `ACR_REPOSITORY`, `CONTAINER_APP` | Names in Azure. | The app name. |
+| Secrets `ANTHROPIC_API_KEY`, `AGENT_GITHUB_TOKEN` | The agent's model and its scoped token. | None: required for the agent. |
+| `build.gradle`, application class | Only if you choose WAR: the `war` plugin, provided Tomcat jars and `SpringBootServletInitializer`. | The jar stays a jar. |
+
+`node .specify/extensions/sdlc/live-check.mjs` reports every required value that is missing, names the optional ones that will use a default, and flags a monitor environment that does not match a deploy environment. A default is only a fallback: set the variable to override it.
+
 ## First live test on AWS (monitor and agent included)
 
 Update the app from this framework: pull the framework, then run `./install.sh <app-folder> --deploy aws --monitor yes --agent yes` (a rerun updates framework files and leaves the ones you edited alone). Then, in the app:
@@ -238,6 +271,7 @@ The JSON-role compiler, per-tool packages and zips, Copilot packaging, hooks and
 
 ## Unverified
 
+- **provision-aws.mjs and `deploy/aws/stack.yml`** were never run against AWS. Checked: `cfn-lint` passes (scratch install), the script against a fake `aws` (skip when the stack exists, create, update, confirmation, dry run, failed first stack, secrets not printed), and the template text for the role's trust and permissions. Not checked: that CloudFormation creates the stack, that `aws cloudformation deploy` accepts an empty `OidcProviderArn=` override, the GitHub OIDC thumbprint (AWS may ignore it), that the first Deploy starts a healthy task, and the IAM permissions of the deploy role (a missing one shows up as an `AccessDenied` in the first run).
 - **live-check.mjs** is tested against a fake GitHub API only. The endpoints for environments, variables, secrets (names) and Actions workflow permissions were written from memory of the REST API and not checked against current GitHub docs; if one answers differently it reports MISSING or UNVERIFIED, so read the reason before acting. None of the AWS deploy, monitor or agent steps has run on real GitHub or AWS yet.
 - **Application agent.** Tested (real git, a bare remote, a stand-in GitHub client, a stand-in `claude` is not needed because the model step is outside the code under test): config validation, every guard rule, reproduction proof on a real temporary repository, preflight stops (kill switch, loop guard, caps, attempts), finish (push only `agent/` branches, pull request body, hand-offs, peer issue, no token in outputs or git config), approval request and protection states, the MCP server over stdio against a local app with a hand-rolled client, the generator, and `actionlint` on the generated workflow (scratch run). **Not run:** the workflow on GitHub Actions; the model step with a real model (the `claude -p ... --agent --permission-mode dontAsk --allowedTools` line was checked against `claude --help` of 2.1.353, not executed; `--max-turns` is absent in that version, so the budget cap `--max-budget-usd` is the only limit and daily model-call caps are counted by workflow runs, an upper bound); installing `@anthropic-ai/claude-code@2.1.353` in CI; that a real model follows the instructions; whether `dontAsk` denies everything not allowed in practice; the environment protection API needs admin read access and was only faked; a pull request opened with `GITHUB_TOKEN` not starting CI is documented GitHub behaviour, not observed here. **MCP:** the server answers `initialize`, `tools/list`, `tools/call` and `ping` (protocol version echoed from the client, newer revisions not checked); Claude Code accepted the generated `mcp.json` (including `${VAR:-}` defaults) but its health check stayed "pending approval" non-interactively, so a live connection through Claude Code was not seen. **Agent card:** follows the A2A 0.3-style top-level `url`; A2A v1.0 replaced that with `supported_interfaces`, so check the card against the version your consumers use. The route-annotation guard is a heuristic.
 - **Monitor.** Tested: the YAML subset parser, the config validation, every probe against fakes (a real local HTTP server for `http` and RabbitMQ, fake `kafkajs` and `pg` modules for Kafka and Postgres), issue dedupe, caps, cooldown, recovery and redaction against an in-memory GitHub, the GitHub client against a local stand-in GitHub, and an end-to-end run of the installed runner as a separate process against a local app and that stand-in (fault seeded, one issue opened, no duplicate, verified after a deploy). The generated workflow was parsed and checked with `actionlint` (run once in a scratch folder, not a dependency), which caught and fixed a quoting error. **Not run:** the workflow on real GitHub Actions (schedules, `workflow_run`, matrix, environment secrets, the heartbeat, `GITHUB_TOKEN` permissions); the Kafka, RabbitMQ and Postgres probes against real servers (this machine had no Docker; `fixtures/docker-compose.yml` and `fixtures/integration.test.mjs` are written but have never been executed, and the real `kafkajs` and `pg` APIs were coded from their documentation, not exercised); real TLS expiry; the `workflow_run` name of the Deploy workflow; whether the labels GitHub auto-creates on a new issue are what you want; and the proposal-writing command with a real model. The AWS Lambda and Azure Function adapters and native alarm generation are specified only.
