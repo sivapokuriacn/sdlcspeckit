@@ -35,3 +35,8 @@ test('wiring: the check is a hard-stop shell step before the review, and the rev
   assert.match(readFileSync(join(ROOT, 'speckit/extension/review.md'), 'utf8'), /deploy-check\.mjs[\s\S]*owner's recorded decision[\s\S]*half made/);
   const g = spawnSync('node', [join(ROOT, 'speckit/org/deploy/generate.mjs'), proj(GRADLE_WAR), '--clouds', '', '--packaging', 'war'], { encoding: 'utf8' }); assert.match(g.stdout, /WAR packaging: .*Complexity Tracking/);
 });
+
+test('the deploy command tells the exact install flags and the AWS provisioning commands', () => {
+  const d = readFileSync(join(ROOT, 'speckit/extension/deploy.md'), 'utf8');
+  for (const x of ['./sdlc-setup.sh . --deploy aws --packaging', 'deploy-config.mjs --deploy yes --targets aws', 'provision-aws.mjs --env dev', 'live-check.mjs', 'deploy/aws/stack.yml']) assert.ok(d.includes(x), x);
+});
