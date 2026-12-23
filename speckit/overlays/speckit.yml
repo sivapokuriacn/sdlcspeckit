@@ -53,6 +53,11 @@ edits:
       run: "node .specify/extensions/sdlc/analyze-ac.mjs --phase tests"
   - insert_after: implement
     step:
+      id: sdlc-deploy-generate
+      type: shell
+      run: "node .specify/extensions/sdlc/deploy-generate.mjs"
+  - insert_after: implement
+    step:
       id: sdlc-deploy-check
       type: shell
       run: "node .specify/extensions/sdlc/deploy-check.mjs"
@@ -121,6 +126,11 @@ edits:
       integration: "{{ inputs.integration }}"
       input:
         args: "This is an unattended workflow run and nobody can answer questions. Do not ask for approval and do not commit, push, merge or deploy anything. Only write specs/<feature>/deploy.md, ending with the commands a person should run. Feature: {{ inputs.spec }}"
+  - insert_after: implement
+    step:
+      id: sdlc-deploy-handoff
+      type: shell
+      run: "node .specify/extensions/sdlc/deploy-handoff.mjs"
   - insert_after: implement
     step:
       id: sdlc-monitor-propose

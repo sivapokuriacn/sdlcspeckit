@@ -526,6 +526,7 @@ if has java; then
   if [ -n "$DEPLOY_SRC" ] || [ -f "$DSTATE" ] || [ -n "$DEPLOY" ]; then
     node "$HERE/speckit/org/deploy/generate.mjs" . --clouds "$(echo $DEPLOY | tr ' ' ',')" --packaging "${PACKAGING:-auto}" --artifactory "${ARTIFACTORY:-no}" \
       || echo "Warning: the deploy files could not be written."
+    rm -rf .specify/deploy-gen && mkdir -p .specify/deploy-gen && cp -R "$HERE/speckit/org/deploy/." .specify/deploy-gen/   # lets the workflow step (and you) regenerate the pipeline from inside the project
     [ -s .specify/deploy-setup.md ] && echo "Deploy: one-time cloud and GitHub setup is in .specify/deploy-setup.md. Local test: node .specify/extensions/sdlc/deploy-local.mjs"
   else
     echo "Deploy: not set up (no terminal to ask). Rerun with --deploy aws,azure (or none for local only)."

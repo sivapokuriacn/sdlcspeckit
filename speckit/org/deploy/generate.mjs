@@ -70,6 +70,8 @@ ON_PUSH=no
 # AWS only. auto = the Deploy workflow's predeploy step creates the AWS resources (deploy/aws/stack.yml) the first time and skips them once the stack exists.
 # yes = also apply template changes on every deploy. no = skip predeploy entirely (the app already runs in AWS and you set the GitHub variables yourself).
 PROVISION=auto
+# none = the workflow's last step only prints what to do. pr = it commits to a branch sdlc/<feature>, pushes that branch and opens a pull request (never the default branch); you merge, GitHub Actions deploys.
+HANDOFF=none
 `;
 
 export function setupGuide({ clouds, packaging, artifactory }) {
@@ -103,7 +105,11 @@ export function setupGuide({ clouds, packaging, artifactory }) {
 
 export function generate(project, opts = {}) {
   const build = opts.build && opts.build !== 'auto' ? opts.build : detectBuild(project);
-  if (!build) return { status: 'skipped', reason: 'no Gradle or Maven build file found' };
+  if (!build) {
+    const want = (opts.clouds || []).filter((c) => ['aws', 'azure'].includes(c));
+    if (want.length) { mkdirSync(join(project, '.specify'), { recursive: true }); writeFileSync(join(project, '.specify', 'sdlc-deploy-want'), `clouds=${want.join(' ')}\npackaging=${opts.packaging || 'auto'}\nartifactory=${opts.artifactory ? 'yes' : 'no'}\n`); }
+    return { status: 'skipped', reason: 'no Gradle or Maven build file found' };
+  }
   const packaging = opts.packaging && opts.packaging !== 'auto' ? opts.packaging : detectPackaging(project);
   if (!['jar', 'war', 'ear'].includes(packaging)) return { status: 'skipped', reason: `unsupported packaging ${packaging}` };
   const clouds = (opts.clouds || []).filter((c) => ['aws', 'azure'].includes(c));
