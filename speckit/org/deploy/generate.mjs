@@ -141,6 +141,7 @@ if (process.argv[1] && __rp(process.argv[1]) === fileURLToPath(import.meta.url))
   const r = generate(project, { clouds: (opt('--clouds', '') || '').split(/[ ,]+/).filter(Boolean), packaging: opt('--packaging', 'auto'), build: opt('--build', 'auto'), artifactory: opt('--artifactory', 'no') === 'yes', java: opt('--java', '21') });
   if (r.status === 'skipped') { console.log(`Deploy pipeline not written: ${r.reason}.`); process.exit(0); }
   console.log(`Deploy (${r.build}, ${r.packaging}, ${r.clouds.join('+') || 'local only'}): wrote ${r.files.join(', ')}`);
+  if (r.packaging !== 'jar') console.log(`  ${r.packaging.toUpperCase()} packaging: the build file must match (war plugin / <packaging>), and the choice belongs in specs/<feature>/plan.md under Complexity Tracking. Check with: node .specify/extensions/sdlc/deploy-check.mjs`);
   if (r.workflowKept) console.log('  .github/workflows/deploy.yml was taken over (no sdlc-generated marker): left alone.');
   if (r.dockerfileKept) console.log('  deploy/Dockerfile was taken over: left alone.');
 }

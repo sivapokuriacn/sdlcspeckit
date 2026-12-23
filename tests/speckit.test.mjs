@@ -31,7 +31,7 @@ test('overlays extend Spec Kit workflows, only anchor on real Spec Kit step ids,
     assert.ok(base[ext], `${f}: extends ${ext}`);
     for (const a of refs(y, 'insert_after')) assert.ok(base[ext].includes(a), `${f}: anchor ${a} is not a Spec Kit step`);
     for (const c of refs(y, 'command')) assert.ok([...own, ...core].includes(c), `${f}: unknown command ${c}`);
-    for (const r of refs(y, 'run')) assert.match(r, /^node \.specify\/extensions\/sdlc\/(analyze-ac|verdict|memory)\.mjs|\[ ! -f \.specify\/extensions\/monitor\/run\.mjs \] \|\| node \.specify\/extensions\/monitor\/run\.mjs |\[ ! -f \.specify\/extensions\/agent\/agent\.mjs \] \|\| \{ node \.specify\/extensions\/agent\/agent\.mjs card && node \.specify\/extensions\/agent\/agent\.mjs peers; \}/, `${f}: ${r}`);
+    for (const r of refs(y, 'run')) assert.match(r, /^node \.specify\/extensions\/sdlc\/(analyze-ac|verdict|memory|deploy-check)\.mjs|\[ ! -f \.specify\/extensions\/monitor\/run\.mjs \] \|\| node \.specify\/extensions\/monitor\/run\.mjs |\[ ! -f \.specify\/extensions\/agent\/agent\.mjs \] \|\| \{ node \.specify\/extensions\/agent\/agent\.mjs card && node \.specify\/extensions\/agent\/agent\.mjs peers; \}/, `${f}: ${r}`);
   }
 });
 test('no wildcard tool lists and no dependencies', () => {
@@ -103,7 +103,7 @@ test('composed speckit workflow runs every step in order and pauses at the deplo
   const { sh } = installed();
   const r = sh(RUN, { PATH: `${stub(true)}:${process.env.PATH}` });
   const steps = [...r.stdout.matchAll(/\[([a-z-]+)\]/g)].map((m) => m[1]);
-  assert.deepEqual(steps, ['specify', 'sdlc-context', 'sdlc-memory-load', 'sdlc-clarify', 'review-spec', 'plan', 'sdlc-ux-design', 'sdlc-threats', 'review-plan', 'tasks', 'sdlc-ac-gate-tasks', 'sdlc-analyze', 'implement', 'sdlc-ac-gate-tests', 'sdlc-review', 'sdlc-review-verdict', 'sdlc-ux-review', 'sdlc-ux-verdict', 'sdlc-test', 'sdlc-test-verdict', 'sdlc-smoke', 'sdlc-smoke-verdict', 'sdlc-approve-deploy']);
+  assert.deepEqual(steps, ['specify', 'sdlc-context', 'sdlc-memory-load', 'sdlc-clarify', 'review-spec', 'plan', 'sdlc-ux-design', 'sdlc-threats', 'review-plan', 'tasks', 'sdlc-ac-gate-tasks', 'sdlc-analyze', 'implement', 'sdlc-ac-gate-tests', 'sdlc-deploy-check', 'sdlc-review', 'sdlc-review-verdict', 'sdlc-ux-review', 'sdlc-ux-verdict', 'sdlc-test', 'sdlc-test-verdict', 'sdlc-smoke', 'sdlc-smoke-verdict', 'sdlc-approve-deploy']);
   assert.match(r.stdout, /Status: paused/);
 });
 test('the deploy and memory gates are approved with their verdict inputs, and without them still wait (stub claude)', { skip: !SPECIFY && 'specify not installed' }, () => {

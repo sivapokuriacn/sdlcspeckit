@@ -53,6 +53,11 @@ edits:
       run: "node .specify/extensions/sdlc/analyze-ac.mjs --phase tests"
   - insert_after: implement
     step:
+      id: sdlc-deploy-check
+      type: shell
+      run: "node .specify/extensions/sdlc/deploy-check.mjs"
+  - insert_after: implement
+    step:
       id: sdlc-review
       command: speckit.sdlc.review
       integration: "{{ inputs.integration }}"
