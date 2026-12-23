@@ -487,3 +487,12 @@ test('the scripts run when the project path goes through a symlink (macOS /tmp, 
   const r = spawnSync(process.execPath, [join(link, '.specify/extensions/monitor/run.mjs'), 'validate'], { cwd: link, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /monitor\.yml: ok/);
 });
+
+test('monitor install: the untouched older starter line "prod" becomes "production"; a customised one is left alone', async () => {
+  const { install } = await import('../speckit/org/monitor/generate.mjs');
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
+  const mk = (envs) => { const d = mkdtempSync(join(tmpdir(), 'mig-')); mkdirSync(join(d, '.specify')); writeFileSync(join(d, '.specify/monitor.yml'), `app: x\nenvironments:\n${envs}checks:\n  - name: h\n    probe: http\n    path: /health\n`); return d; };
+  let d = mk('  dev: {}\n  prod: {}\n'); const r = install(d); assert.match(r.migrated, /production/); const y = readFileSync(join(d, '.specify/monitor.yml'), 'utf8'); assert.match(y, /\n  production: \{\}\n/); assert.doesNotMatch(y, /prod: \{\}/);
+  assert.equal(install(d).migrated, undefined, 'idempotent');
+  d = mk('  dev: {}\n  prod:\n    note: mine\n'); assert.equal(install(d).migrated, undefined); assert.match(readFileSync(join(d, '.specify/monitor.yml'), 'utf8'), /prod:\n    note: mine/);
+});

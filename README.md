@@ -230,7 +230,7 @@ Run `./install.sh <app-folder>` again (add `--deploy aws --packaging war --monit
 
 | Where | What | Default if you do nothing |
 |---|---|---|
-| `.specify/monitor.yml` | Environment names must equal the Deploy environments. Older installs wrote `prod`; change it to `production`. | New installs use `dev` and `production`. |
+| `.specify/monitor.yml` | Environment names must equal the Deploy environments. Older installs wrote `prod`; rerunning `install.sh` renames the untouched starter line to `production` by itself (a customised `prod` is left alone and `live-check` flags it). | New installs use `dev` and `production`. |
 | `.specify/agent.yml` | `approvals.production`: the people who approve production. | The owner of the repository's `origin` remote (a user login; replace it if the owner is an organization). |
 | `deploy/deploy.conf` | `DEPLOY`, `TARGETS`, `PRODUCTION`, `ON_PUSH`, `PROVISION`. | Seeded once; a push builds only, `ON_PUSH=no`; `PROVISION=auto`. |
 | GitHub repository variable `AWS_PROVISION_ROLE_ARN` | The role the predeploy step assumes; printed by `provision-aws.mjs --bootstrap`, which you run once. | None: required unless `PROVISION=no`. |

@@ -61,7 +61,12 @@ export function install(project) {
   cpSync(HERE, dest, { recursive: true, filter: (src) => !/(^|[\\/])(node_modules|generate\.mjs)$/.test(src) });
   res.files.push('.specify/extensions/monitor/');
   const cfgFile = join(project, '.specify', 'monitor.yml');
-  if (!existsSync(cfgFile)) { writeFileSync(cfgFile, starter(project)); res.files.push('.specify/monitor.yml'); } else res.configKept = true;
+  if (!existsSync(cfgFile)) { writeFileSync(cfgFile, starter(project)); res.files.push('.specify/monitor.yml'); } else {
+    res.configKept = true;
+    // Older starters named the second environment "prod"; the Deploy workflow's is "production". Rename only the untouched starter line, never a customised one.
+    const cur = readFileSync(cfgFile, 'utf8');
+    if (/^environments:\s*\n\s+dev: \{\}\s*\n\s+prod: \{\}[ \t]*$/m.test(cur) && !/^\s+production:/m.test(cur)) { writeFileSync(cfgFile, cur.replace(/^(\s+)prod: \{\}[ \t]*$/m, '$1production: {}')); res.migrated = 'environment prod renamed to production'; }
+  }
   let config; try { config = loadConfig(cfgFile); } catch (e) { res.error = e.message; return res; }
   const wf = join(project, '.github', 'workflows', 'monitor.yml');
   if (existsSync(wf) && !readFileSync(wf, 'utf8').startsWith(MARKER)) res.workflowKept = true;
@@ -78,6 +83,7 @@ if (process.argv[1] && __rp(process.argv[1]) === fileURLToPath(import.meta.url))
   const r = install(project);
   if (r.error) { console.error(`Monitor files copied, but the workflow was not written: ${r.error}`); process.exit(1); }
   console.log(`Monitor: wrote ${r.files.join(', ')}${r.configKept ? ' (kept your .specify/monitor.yml)' : ''}`);
+  if (r.migrated) console.log(`  .specify/monitor.yml: ${r.migrated} (the Deploy workflow's environment is production). Commit the change.`);
   if (r.workflowKept) console.log('  .github/workflows/monitor.yml was taken over (no sdlc-generated marker): left alone.');
   if (r.secrets.length) console.log(`  Per-environment secrets to set in each GitHub environment: ${r.secrets.join(', ')}`);
   if (r.drivers) console.log('  Kafka or database checks need drivers: cd .specify/extensions/monitor && npm ci --ignore-scripts (the workflow does this itself).');
