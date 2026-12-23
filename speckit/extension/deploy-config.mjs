@@ -9,7 +9,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const KEYS = { deploy: 'DEPLOY', targets: 'TARGETS', production: 'PRODUCTION', 'on-push': 'ON_PUSH' };
+export const KEYS = { deploy: 'DEPLOY', targets: 'TARGETS', production: 'PRODUCTION', 'on-push': 'ON_PUSH', provision: 'PROVISION' };
 export function parse(text) {
   const o = {}; for (const l of text.split('\n')) { const m = l.match(/^([A-Z_]+)=(.*)$/); if (m) o[m[1]] = m[2].trim(); } return o;
 }
@@ -20,6 +20,7 @@ export function validate(key, value, allowed) {
     if (bad.length) throw new Error(`${bad.join(', ')} is not set up for this project (generated for: ${allowed.join(', ') || 'none'}). Rerun install.sh with --deploy to add a cloud.`);
     return v.join(' ');
   }
+  if (key === 'PROVISION') { if (!['auto', 'yes', 'no'].includes(value)) throw new Error('PROVISION must be auto, yes or no'); return value; }
   if (!['yes', 'no'].includes(value)) throw new Error(`${key} must be yes or no`);
   return value;
 }

@@ -13,7 +13,7 @@ import { install as agent, starter } from '../speckit/org/agent/generate.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
 function project({ approvers = '[alice]' } = {}) {
-  const d = mkdtempSync(join(tmpdir(), 'live-')); for (const [f, c] of Object.entries({ 'build.gradle': '', gradlew: '', '.specify/sdlc-deploy': 'build=gradle\npackaging=jar\nclouds=aws\n', 'deploy/Dockerfile': 'x', 'deploy/deploy.conf': 'DEPLOY=yes\nTARGETS=aws\nON_PUSH=yes\n', '.github/workflows/deploy.yml': 'x' })) { mkdirSync(dirname(join(d, f)), { recursive: true }); writeFileSync(join(d, f), c); }
+  const d = mkdtempSync(join(tmpdir(), 'live-')); for (const [f, c] of Object.entries({ 'build.gradle': '', gradlew: '', '.specify/sdlc-deploy': 'build=gradle\npackaging=jar\nclouds=aws\n', 'deploy/Dockerfile': 'x', 'deploy/deploy.conf': 'DEPLOY=yes\nTARGETS=aws\nON_PUSH=yes\nPROVISION=no\n', '.github/workflows/deploy.yml': 'x' })) { mkdirSync(dirname(join(d, f)), { recursive: true }); writeFileSync(join(d, f), c); }
   mon(d); agent(d); const f = join(d, '.specify/agent.yml'); writeFileSync(f, spawnSync('sed', ['-e', `s/production: \\[\\]/production: ${approvers}/`, f], { encoding: 'utf8' }).stdout); return d;
 }
 const fakeApi = (state) => async (url) => { const p = new URL(url).pathname.replace('/repos/o/r', '') || '/'; const send = (o, s = 200) => ({ ok: s < 400, status: s, json: async () => o }); state.calls.push(p);
@@ -22,7 +22,7 @@ const fakeApi = (state) => async (url) => { const p = new URL(url).pathname.repl
   if (p === '/actions/variables') return send({ variables: state.vars.map((name) => ({ name })) }); if (/^\/environments\/\w+\/variables$/.test(p)) return send({ variables: [] });
   if (p === '/actions/secrets') return state.secrets403 ? send({}, 403) : send({ secrets: state.secrets.map((name) => ({ name })) }); if (/^\/environments\/\w+\/secrets$/.test(p)) return send({ secrets: (state.envSecrets || []).map((name) => ({ name })) });
   if (p === '/labels') return send(state.labels.map((name) => ({ name }))); if (p === '/actions/permissions/workflow') return send({ can_approve_pull_request_reviews: true }); return send({}, 404); };
-const ALLVARS = ['AWS_ROLE_ARN', 'APP_URL'];
+const ALLVARS = ['AWS_ROLE_ARN', 'APP_URL', 'AWS_PROVISION_ROLE_ARN'];
 const by = (rows, re) => rows.find((r) => re.test(r.what));
 
 test('live-check: a fully prepared repository has nothing missing', async () => {
@@ -63,4 +63,13 @@ test('defaults: the agent starter names the owner of the origin remote as produc
 test('live-check flags a monitor environment that is not a deploy environment (older installs used prod)', async () => {
   const d = project(); const f = join(d, '.specify/monitor.yml'); writeFileSync(f, spawnSync('sed', ['-e', 's/^  production: {}/  prod: {}/', f], { encoding: 'utf8' }).stdout);
   const rows = await liveCheck({ root: d, repo: 'o/r', token: TOKEN, offline: true }); assert.match(format(rows), /environment "prod" is not a deploy environment/);
+});
+
+test('live-check with predeploy: needs the provisioner variable, not the role ARN or APP_URL; PROVISION=no needs the old ones', async () => {
+  const d = project(); writeFileSync(join(d, 'deploy/deploy.conf'), 'DEPLOY=yes\nPROVISION=auto\n');
+  const st = (vars) => ({ calls: [], envs: ['dev', 'production'], reviewers: ['alice'], vars, secrets: ['ANTHROPIC_API_KEY'], envSecrets: ['MONITOR_BASE_URL'], labels: ['monitor', 'agent-request'] });
+  let rows = await liveCheck({ root: d, repo: 'o/r', token: TOKEN, fetchImpl: fakeApi(st(['AWS_PROVISION_ROLE_ARN'])) }); assert.deepEqual(rows.filter((r) => r.status === 'MISSING'), [], format(rows)); assert.match(format(rows), /come from the predeploy step/);
+  rows = await liveCheck({ root: d, repo: 'o/r', token: TOKEN, fetchImpl: fakeApi(st([])) }); assert.match(format(rows), /AWS_PROVISION_ROLE_ARN is not set[\s\S]*provision-aws\.mjs --bootstrap/);
+  writeFileSync(join(d, 'deploy/deploy.conf'), 'DEPLOY=yes\nPROVISION=no\n');
+  rows = await liveCheck({ root: d, repo: 'o/r', token: TOKEN, fetchImpl: fakeApi(st([])) }); assert.match(format(rows), /AWS_ROLE_ARN is not set/); assert.match(format(rows), /APP_URL is not set/); assert.ok(!/AWS_PROVISION_ROLE_ARN/.test(format(rows)));
 });

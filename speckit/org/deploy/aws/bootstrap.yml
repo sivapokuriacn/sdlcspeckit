@@ -1,0 +1,164 @@
+# sdlc-generated: delete this line to take ownership of the file; a rerun of install.sh then leaves it alone.
+# ONE-TIME bootstrap per AWS account and app, run by a person with their own AWS login:
+#   node .specify/extensions/sdlc/provision-aws.mjs --bootstrap
+# It creates what GitHub Actions needs BEFORE it can create anything itself: the GitHub OIDC provider (if the account has none), a permissions
+# boundary, and a "provisioner" role that the Deploy workflow's predeploy step assumes. The provisioner can only manage CloudFormation stacks named
+# "<app>-*" and the resources in deploy/aws/stack.yml, and every IAM role it creates must carry the boundary, so it cannot create an admin role.
+# Its trust is limited to this repository and the two GitHub environments below (put required reviewers on the higher one).
+AWSTemplateFormatVersion: '2010-09-09'
+Description: SDLC framework - one-time bootstrap for the Deploy workflow's predeploy step (OIDC provider, permissions boundary, provisioner role)
+Parameters:
+  AppName:
+    Type: String
+    AllowedPattern: '[a-z][a-z0-9-]{0,30}'
+  GitHubRepository:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9._-]+/[A-Za-z0-9._-]+'
+  LowerEnvironment:
+    Type: String
+    Default: dev
+  HigherEnvironment:
+    Type: String
+    Default: production
+  OidcProviderArn:
+    Type: String
+    Default: ''
+    Description: Existing GitHub OIDC provider of this account; empty creates it
+Conditions:
+  CreateProvider: !Equals [!Ref OidcProviderArn, '']
+Resources:
+  GitHubProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+      ThumbprintList: [6938fd4d98bab03faadb97b34396831e3780aea1]
+  Boundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub '${AppName}-boundary'
+      Description: Upper limit for every role the provisioner creates for this app
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: ['ecr:*', 'ecs:*', 'logs:*', 'elasticloadbalancing:Describe*']
+            Resource: '*'
+          - Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppName}-*'
+            Condition:
+              StringEquals: { 'iam:PassedToService': ecs-tasks.amazonaws.com }
+  ProvisionerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AppName}-provisioner'
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRoleWithWebIdentity
+            Principal:
+              Federated: !If [CreateProvider, !Ref GitHubProvider, !Ref OidcProviderArn]
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                'token.actions.githubusercontent.com:sub':
+                  - !Sub 'repo:${GitHubRepository}:environment:${LowerEnvironment}'
+                  - !Sub 'repo:${GitHubRepository}:environment:${HigherEnvironment}'
+      Policies:
+        - PolicyName: provision
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: Stacks
+                Effect: Allow
+                Action: 'cloudformation:*'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:stack/${AppName}-*/*'
+                  - !Sub 'arn:${AWS::Partition}:cloudformation:*:${AWS::AccountId}:changeSet/*/*'
+              - Sid: TemplateSummary
+                Effect: Allow
+                Action: cloudformation:GetTemplateSummary
+                Resource: '*'
+              - Sid: Ecr
+                Effect: Allow
+                Action: 'ecr:*'
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:*:${AWS::AccountId}:repository/${AppName}'
+              - Sid: EcsOwn
+                Effect: Allow
+                Action: 'ecs:*'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:cluster/${AppName}-*'
+                  - !Sub 'arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:service/${AppName}-*/*'
+                  - !Sub 'arn:${AWS::Partition}:ecs:*:${AWS::AccountId}:task-definition/${AppName}-*:*'
+              - Sid: EcsTaskDefinitions
+                Effect: Allow
+                Action: [ecs:RegisterTaskDefinition, ecs:DeregisterTaskDefinition, ecs:DescribeTaskDefinition, ecs:TagResource]
+                Resource: '*'
+              - Sid: LoadBalancing
+                Effect: Allow
+                Action: 'elasticloadbalancing:*'
+                Resource: '*'
+              - Sid: Network
+                Effect: Allow
+                Action: [ec2:DescribeVpcs, ec2:DescribeSubnets, ec2:DescribeSecurityGroups, ec2:DescribeNetworkInterfaces, ec2:DescribeAvailabilityZones, ec2:DescribeAccountAttributes, ec2:DescribeInternetGateways, ec2:DescribeAddresses, ec2:DescribeNetworkAcls, ec2:DescribeRouteTables, ec2:CreateSecurityGroup, ec2:DeleteSecurityGroup, ec2:AuthorizeSecurityGroupIngress, ec2:AuthorizeSecurityGroupEgress, ec2:RevokeSecurityGroupIngress, ec2:RevokeSecurityGroupEgress, ec2:CreateTags, ec2:DeleteTags]
+                Resource: '*'
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:CreateLogGroup, logs:DeleteLogGroup, logs:PutRetentionPolicy, logs:TagResource, logs:UntagResource, logs:ListTagsForResource, logs:ListTagsLogGroup]
+                Resource: !Sub 'arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:/ecs/${AppName}-*'
+              - Sid: LogsDescribe
+                Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: '*'
+              - Sid: IamRead
+                Effect: Allow
+                Action: [iam:GetRole, iam:GetRolePolicy, iam:ListRolePolicies, iam:ListAttachedRolePolicies, iam:TagRole, iam:UntagRole, iam:UpdateAssumeRolePolicy, iam:UpdateRole]
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppName}-*'
+              - Sid: IamCreateOnlyWithBoundary
+                Effect: Allow
+                Action: [iam:CreateRole, iam:PutRolePolicy]
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppName}-*'
+                Condition:
+                  StringEquals: { 'iam:PermissionsBoundary': !Ref Boundary }
+              - Sid: IamAttachOnlyTheTaskExecutionPolicy
+                Effect: Allow
+                Action: [iam:AttachRolePolicy, iam:DetachRolePolicy]
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppName}-*'
+                Condition:
+                  ArnEquals: { 'iam:PolicyARN': !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy' }
+              - Sid: IamDelete
+                Effect: Allow
+                Action: [iam:DeleteRole, iam:DeleteRolePolicy]
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppName}-*'
+              - Sid: IamPassRoleToEcs
+                Effect: Allow
+                Action: iam:PassRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppName}-*'
+                Condition:
+                  StringEquals: { 'iam:PassedToService': ecs-tasks.amazonaws.com }
+              - Sid: ServiceLinkedRoles
+                Effect: Allow
+                Action: iam:CreateServiceLinkedRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/*'
+                Condition:
+                  StringEquals: { 'iam:AWSServiceName': [elasticloadbalancing.amazonaws.com, ecs.amazonaws.com] }
+              - Sid: NeverTouchTheProvisionerItself
+                Effect: Deny
+                Action: [iam:UpdateAssumeRolePolicy, iam:UpdateRole, iam:DeleteRole, iam:DeleteRolePolicy, iam:PutRolePolicy, iam:AttachRolePolicy, iam:DetachRolePolicy, iam:TagRole, iam:UntagRole, iam:PutRolePermissionsBoundary, iam:DeleteRolePermissionsBoundary]
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${AppName}-provisioner'
+              - Sid: IamLookups
+                Effect: Allow
+                Action: [iam:ListOpenIDConnectProviders, iam:GetOpenIDConnectProvider]
+                Resource: '*'
+              - Sid: BoundaryLookup
+                Effect: Allow
+                Action: iam:GetPolicy
+                Resource: !Ref Boundary
+Outputs:
+  ProvisionerRoleArn: { Value: !GetAtt ProvisionerRole.Arn }
+  BoundaryPolicyArn: { Value: !Ref Boundary }
+  OidcProvider: { Value: !If [CreateProvider, !Ref GitHubProvider, !Ref OidcProviderArn] }

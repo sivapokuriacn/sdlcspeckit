@@ -19,9 +19,39 @@
           name: app
           path: deploy
 @@FETCH@@
+      # Predeploy: create the AWS resources from deploy/aws/stack.yml the first time (PROVISION=auto skips a stack that exists, PROVISION=no skips this step).
+      # It uses the one-time bootstrap's provisioner role (variable AWS_PROVISION_ROLE_ARN); the deploy steps below use the narrower deploy role.
+      - name: Check which AWS role will be used
+        env:
+          PROVISION: ${{ needs.plan.outputs.provision }}
+          PROVISION_ROLE: ${{ vars.AWS_PROVISION_ROLE_ARN }}
+          DEPLOY_ROLE: ${{ vars.AWS_ROLE_ARN }}
+        run: |
+          set -eu
+          if [ -z "$DEPLOY_ROLE" ] && { [ "$PROVISION" = no ] || [ -z "$PROVISION_ROLE" ]; }; then
+            echo "No AWS role to use. Either run provision-aws.mjs --bootstrap once and set the repository variable AWS_PROVISION_ROLE_ARN (the predeploy step then creates the rest), or set AWS_ROLE_ARN and APP_URL on this GitHub environment for an app that already runs in AWS." >&2
+            exit 1
+          fi
+      - name: Predeploy, sign in as the provisioner
+        if: needs.plan.outputs.provision != 'no' && vars.AWS_PROVISION_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_PROVISION_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      - name: Predeploy, create or update the AWS resources (skipped when they already exist)
+        id: provision
+        if: needs.plan.outputs.provision != 'no' && vars.AWS_PROVISION_ROLE_ARN != ''
+        env:
+          PROVISION: ${{ needs.plan.outputs.provision }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+        run: |
+          set -eu
+          update=""
+          [ "$PROVISION" != yes ] || update="--update"
+          node .specify/extensions/sdlc/provision-aws.mjs --env @@ENV@@ --yes $update --app '@@APP@@' --repo "$GITHUB_REPOSITORY"
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN || steps.provision.outputs.role_arn }}
           aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
       - id: ecr
         uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1

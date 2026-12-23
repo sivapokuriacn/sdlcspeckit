@@ -155,7 +155,7 @@ test('install.sh wires the deploy flags and never installs a cloud CLI', () => {
 });
 
 // Run the generated "Decide whether and where to deploy" script for real, in a throwaway git repo.
-function plan({ conf, message = 'change', event = 'push', refType = 'tag', inputs = {}, clouds = ['aws', 'azure'] }) {
+function plan({ conf, message = 'change', event = 'push', refType = 'tag', inputs = {}, clouds = ['aws', 'azure'], withProvision = false }) {
   const d = proj({ 'build.gradle': '' }); generate(d, { clouds, packaging: 'war' });
   if (conf === null) spawnSync('rm', [join(d, 'deploy/deploy.conf')]); else if (conf) writeFileSync(join(d, 'deploy/deploy.conf'), conf);
   const wf = readFileSync(join(d, WF), 'utf8');
@@ -166,7 +166,7 @@ function plan({ conf, message = 'change', event = 'push', refType = 'tag', input
   const out = join(d, 'out.txt');
   const r = spawnSync('sh', ['-c', script], { cwd: d, encoding: 'utf8', env: { ...process.env, EVENT: event, REF_TYPE: refType, IN_DEPLOY: inputs.deploy ?? '', IN_TARGET: inputs.target ?? '', IN_PRODUCTION: inputs.production ?? '', GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: join(d, 'sum.txt') } });
   assert.equal(r.status, 0, r.stderr);
-  return Object.fromEntries(readFileSync(out, 'utf8').trim().split('\n').map((l) => l.split('=')));
+  const o = Object.fromEntries(readFileSync(out, 'utf8').trim().split('\n').map((l) => l.split('='))); if (!withProvision) delete o.provision; return o;
 }
 const ALL = { deploy: 'true', aws: 'true', azure: 'true', production: 'true' };
 
@@ -214,4 +214,9 @@ test('deploy.conf is seeded once and then belongs to you; deploy-config edits it
   assert.equal(setValue('A=1\n', 'ON_PUSH', 'yes'), 'A=1\nON_PUSH=yes\n');
   assert.equal(validate('TARGETS', 'aws, azure', ['aws', 'azure']), 'aws azure');
   assert.deepEqual(parse('DEPLOY=yes\n#x\n'), { DEPLOY: 'yes' });
+});
+
+test('plan: PROVISION is auto by default, accepts yes and no, and falls back to auto for anything else', () => {
+  assert.equal(plan({ withProvision: true }).provision, 'auto'); assert.equal(plan({ conf: null, withProvision: true }).provision, 'auto');
+  assert.equal(plan({ conf: 'PROVISION=no\n', withProvision: true }).provision, 'no'); assert.equal(plan({ conf: 'PROVISION=yes\n', withProvision: true }).provision, 'yes'); assert.equal(plan({ conf: 'PROVISION=maybe\n', withProvision: true }).provision, 'auto');
 });

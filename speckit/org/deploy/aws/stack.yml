@@ -52,10 +52,15 @@ Parameters:
     Type: String
     Default: ''
     Description: Optional ACM certificate for an HTTPS listener on 443
+  PermissionsBoundaryArn:
+    Type: String
+    Default: ''
+    Description: Permissions boundary applied to every role this stack creates (the Deploy workflow's provisioner requires it)
 Conditions:
   CreateRepo: !Equals [!Ref CreateRepository, 'true']
   CreateProvider: !Equals [!Ref OidcProviderArn, '']
   HasCertificate: !Not [!Equals [!Ref CertificateArn, '']]
+  HasBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
 Resources:
   Repository:
     Type: AWS::ECR::Repository
@@ -78,6 +83,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub '${AppName}-${EnvironmentName}-github-deploy'
+      PermissionsBoundary: !If [HasBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -125,6 +131,7 @@ Resources:
   TaskExecutionRole:
     Type: AWS::IAM::Role
     Properties:
+      PermissionsBoundary: !If [HasBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement: [{ Effect: Allow, Principal: { Service: ecs-tasks.amazonaws.com }, Action: 'sts:AssumeRole' }]
@@ -132,6 +139,7 @@ Resources:
   TaskRole:
     Type: AWS::IAM::Role
     Properties:
+      PermissionsBoundary: !If [HasBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement: [{ Effect: Allow, Principal: { Service: ecs-tasks.amazonaws.com }, Action: 'sts:AssumeRole' }]

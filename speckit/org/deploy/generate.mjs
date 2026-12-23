@@ -47,7 +47,7 @@ export function workflow({ clouds, packaging, build, artifactory, java = '21', a
       const cond = `needs.plan.outputs.deploy == 'true' && needs.plan.outputs.${cloud} == 'true'` + (env === 'production' ? " && needs.plan.outputs.production == 'true'" : '');
       let j = fill(frag(`${cloud}.yml`), { ENV: env, NEEDS: `[plan, ${prev}]`, IF: cond, APP: app });
       j = block(j, 'FETCH', artifactory ? frag('fetch-artifactory.yml') : '');
-      j = block(j, 'HEALTH', health);
+      j = block(j, 'HEALTH', fill(health, { APPURL: cloud === 'aws' ? 'vars.APP_URL || steps.provision.outputs.app_url' : 'vars.APP_URL' }));
       out += j;
       prev = `deploy-${cloud}-${env}`;
     }
@@ -67,6 +67,9 @@ TARGETS=${clouds.join(' ')}
 PRODUCTION=yes
 # yes = a push to main also deploys to dev. no = only a version tag (git tag v1.0.0) or a manual run deploys.
 ON_PUSH=no
+# AWS only. auto = the Deploy workflow's predeploy step creates the AWS resources (deploy/aws/stack.yml) the first time and skips them once the stack exists.
+# yes = also apply template changes on every deploy. no = skip predeploy entirely (the app already runs in AWS and you set the GitHub variables yourself).
+PROVISION=auto
 `;
 
 export function setupGuide({ clouds, packaging, artifactory }) {
@@ -87,9 +90,9 @@ export function setupGuide({ clouds, packaging, artifactory }) {
     'Variables: `ARTIFACTORY_URL` (for example `https://company.jfrog.io/artifactory`), `ARTIFACTORY_REPO`, `ARTIFACTORY_USER`. Secret: `ARTIFACTORY_TOKEN` (an access token that can deploy to that repository). Set them as repository or organization variables and secrets so the build job (which has no environment) can read them.',
     'The build job uploads `deploy/app.' + packaging + '` to `<repo>/<project>/<tag>/app-<tag>.' + packaging + '` with its SHA-256; each deploy job downloads that exact file and checks the SHA-256 before building the image.', '');
   if (clouds.includes('aws')) L.push('## AWS (ECR and ECS Fargate)', '',
-    '**Shortcut:** `node .specify/extensions/sdlc/provision-aws.mjs --env dev` (then `--env production`) creates everything below from `deploy/aws/stack.yml` with your own AWS login, skips an environment whose stack already exists, and prints the values to set in GitHub. If the app already runs in AWS, skip it and set the variables by hand.', '',
+    '**Predeploy.** The Deploy workflow creates what is missing before it deploys (`PROVISION=auto` in `deploy/deploy.conf`; `no` skips it). Once per account and app, with your own AWS login, run `node .specify/extensions/sdlc/provision-aws.mjs --bootstrap` and set the repository variable `AWS_PROVISION_ROLE_ARN` it prints. After that the workflow creates the stack `<app>-<env>` from `deploy/aws/stack.yml` when it does not exist, and skips it when it does. If the app already runs in AWS, set `PROVISION=no` and set the variables below by hand.', '',
     'Create once: an ECR repository, an ECS cluster and a Fargate service whose task definition already runs one container on port 8080 (the pipeline replaces its image), an ALB or other route for `APP_URL`, and an IAM role GitHub can assume through OIDC (identity provider `token.actions.githubusercontent.com`; trust it only for `repo:<owner>/<repo>:environment:dev` and `:environment:production`). The role needs ECR push, `ecs:DescribeServices`, `ecs:DescribeTaskDefinition`, `ecs:RegisterTaskDefinition`, `ecs:UpdateService` and `iam:PassRole` on the task roles.',
-    'Environment variables: `AWS_ROLE_ARN` (required, no default), and optional with defaults: `AWS_REGION` (default `us-east-1`), `ECR_REPOSITORY` and `ECS_SERVICE` (default: the app name) and `ECS_CLUSTER` (default: `<app>-<environment>`). These defaults match what `provision-aws.mjs` creates.', '');
+    'Environment variables: `AWS_ROLE_ARN` (required only with `PROVISION=no`; the predeploy step supplies it otherwise), `APP_URL` likewise, and optional with defaults: `AWS_REGION` (default `us-east-1`), `ECR_REPOSITORY` and `ECS_SERVICE` (default: the app name) and `ECS_CLUSTER` (default: `<app>-<environment>`). These defaults match what `provision-aws.mjs` creates.', '');
   if (clouds.includes('azure')) L.push('## Azure (ACR and Container Apps)', '',
     'Create once: a resource group, an Azure Container Registry, a Container Apps environment and a Container App listening on port 8080 with ingress enabled and a managed identity that can pull from the registry (role AcrPull), and a Microsoft Entra app registration with a federated credential for GitHub (subject `repo:<owner>/<repo>:environment:dev` and `:environment:production`). Give that app Contributor on the resource group and AcrPush on the registry.',
     'Environment variables: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `ACR_NAME`, `ACR_REPOSITORY`, `AZURE_RESOURCE_GROUP`, `ACR_NAME` (required, no default), and optional: `ACR_REPOSITORY`, `CONTAINER_APP` (each defaults to the app name).', '');
@@ -123,10 +126,13 @@ export function generate(project, opts = {}) {
     const st = join(project, 'deploy', 'aws', 'stack.yml');
     if (existsSync(st) && !readFileSync(st, 'utf8').split('\n')[0].startsWith('# sdlc-generated')) result.stackKept = true;
     else { mkdirSync(dirname(st), { recursive: true }); writeFileSync(st, readFileSync(join(HERE, 'aws', 'stack.yml'), 'utf8')); result.files.push('deploy/aws/stack.yml'); }
+    const bs = join(project, 'deploy', 'aws', 'bootstrap.yml');
+    if (existsSync(bs) && !readFileSync(bs, 'utf8').split('\n')[0].startsWith('# sdlc-generated')) result.bootstrapKept = true;
+    else { writeFileSync(bs, readFileSync(join(HERE, 'aws', 'bootstrap.yml'), 'utf8')); result.files.push('deploy/aws/bootstrap.yml'); }
   }
   mkdirSync(join(project, '.specify'), { recursive: true });
   if (clouds.length) { writeFileSync(join(project, '.specify', 'deploy-setup.md'), setupGuide(o)); result.files.push('.specify/deploy-setup.md'); }
-  writeFileSync(join(project, '.specify', 'sdlc-deploy'), `build=${build}\npackaging=${packaging}\nclouds=${clouds.join(' ')}\nartifactory=${o.artifactory ? 'yes' : 'no'}\n`);
+  writeFileSync(join(project, '.specify', 'sdlc-deploy'), `build=${build}\npackaging=${packaging}\nclouds=${clouds.join(' ')}\nartifactory=${o.artifactory ? 'yes' : 'no'}\napp=${app}\n`);
   const gi = join(project, '.gitignore');
   const cur = existsSync(gi) ? readFileSync(gi, 'utf8') : '';
   if (!cur.includes('deploy/app.')) writeFileSync(gi, cur + '\n# sdlc: built file copied for the container image\ndeploy/app.*\ndeploy/artifact-url.txt\n');

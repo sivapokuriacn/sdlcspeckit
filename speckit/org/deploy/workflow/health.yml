@@ -1,6 +1,6 @@
       - name: Health check
         env:
-          APP_URL: ${{ vars.APP_URL }}
+          APP_URL: ${{ @@APPURL@@ }}
           HEALTH_PATH: ${{ vars.HEALTH_PATH || '/actuator/health' }}
           HEALTH_EXPECT: ${{ vars.HEALTH_EXPECT || 'UP' }}
           SMOKE_PATHS: ${{ vars.SMOKE_PATHS }}

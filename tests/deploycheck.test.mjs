@@ -38,5 +38,6 @@ test('wiring: the check is a hard-stop shell step before the review, and the rev
 
 test('the deploy command tells the exact install flags and the AWS provisioning commands', () => {
   const d = readFileSync(join(ROOT, 'speckit/extension/deploy.md'), 'utf8');
-  for (const x of ['./sdlc-setup.sh . --deploy aws --packaging', 'deploy-config.mjs --deploy yes --targets aws', 'provision-aws.mjs --env dev', 'live-check.mjs', 'deploy/aws/stack.yml']) assert.ok(d.includes(x), x);
+  for (const x of ['<framework clone>/install.sh <this project folder> --deploy aws --packaging', 'deploy-config.mjs --deploy yes --targets aws', 'provision-aws.mjs --env dev', 'live-check.mjs', 'deploy/aws/stack.yml']) assert.ok(d.includes(x), x);
+  assert.match(d, /not the project's own `sdlc-setup\.sh`/);
 });
