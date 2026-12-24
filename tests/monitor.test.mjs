@@ -496,3 +496,24 @@ test('monitor install: the untouched older starter line "prod" becomes "producti
   assert.equal(install(d).migrated, undefined, 'idempotent');
   d = mk('  dev: {}\n  prod:\n    note: mine\n'); assert.equal(install(d).migrated, undefined); assert.match(readFileSync(join(d, '.specify/monitor.yml'), 'utf8'), /prod:\n    note: mine/);
 });
+
+test('http probe: follows same-origin redirects (default 3), never off-origin, and a check that expects the redirect sees it', async () => {
+  const { run } = await import('../speckit/org/monitor/probes/http.mjs'); const http = (await import('node:http')).default;
+  const srv = http.createServer((q, s) => {
+    if (q.url === '/swagger-ui.html') { s.writeHead(302, { Location: '/swagger-ui/index.html' }); return s.end(); }
+    if (q.url === '/swagger-ui/index.html') { s.writeHead(200); return s.end('<html>Swagger UI</html>'); }
+    if (q.url === '/away') { s.writeHead(302, { Location: 'http://example.invalid/x' }); return s.end(); }
+    if (q.url === '/loop') { s.writeHead(302, { Location: '/loop' }); return s.end(); }
+    s.writeHead(404); s.end();
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const base = `http://127.0.0.1:${srv.address().port}`;
+  const ctx = { getenv: (n) => (n === 'MONITOR_BASE_URL' ? base : undefined), fetch: globalThis.fetch, now: Date.now };
+  const st = (r) => r.find((x) => x.name.endsWith('.status'));
+  try {
+    let r = await run({ name: 's', path: '/swagger-ui.html', expect_body: 'Swagger' }, ctx); assert.equal(st(r).value, 200); assert.ok(st(r).ok); assert.equal(st(r).evidence.redirects, 1); assert.ok(r.find((x) => x.name.endsWith('.body')).ok);
+    r = await run({ name: 's', path: '/swagger-ui.html', max_redirects: 0 }, ctx); assert.equal(st(r).value, 302); assert.ok(!st(r).ok);
+    r = await run({ name: 's', path: '/swagger-ui.html', expect_status: 302 }, ctx); assert.equal(st(r).value, 302); assert.ok(st(r).ok);
+    r = await run({ name: 's', path: '/away' }, ctx); assert.equal(st(r).value, 302); assert.ok(!st(r).ok, 'an off-origin redirect is not followed');
+    r = await run({ name: 's', path: '/loop' }, ctx); assert.equal(st(r).value, 302); assert.ok(!st(r).ok, 'a loop stops at the limit');
+  } finally { srv.close(); }
+});

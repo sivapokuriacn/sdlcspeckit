@@ -7,7 +7,7 @@ import { checkReadOnlySql } from './sql.mjs';
 const NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
 const SEV = ['low', 'medium', 'high', 'critical'];
 export const PROBE_KEYS = {
-  http: ['path', 'expect_status', 'expect_body', 'max_latency_ms', 'tls_min_days'],
+  http: ['path', 'expect_status', 'expect_body', 'max_latency_ms', 'tls_min_days', 'max_redirects'],
   ci: ['workflow', 'branch', 'window_runs', 'max_failures'],
   kafka: ['group', 'topics', 'max_lag', 'dlq_topic', 'max_dlq_messages'],
   mq: ['provider', 'queue', 'vhost', 'max_depth', 'max_oldest_age_seconds', 'dlq', 'max_dlq_depth', 'max_redeliveries'],
@@ -66,7 +66,8 @@ export function validate(cfg) {
       switch (c.probe) {
         case 'http':
           if (typeof c.path !== 'string' || !c.path.startsWith('/')) e.push(`${at}: path must start with /`);
-          ['expect_status', 'max_latency_ms', 'tls_min_days'].forEach(num); break;
+          ['expect_status', 'max_latency_ms', 'tls_min_days'].forEach(num);
+          if (c.max_redirects !== undefined && !(Number.isInteger(c.max_redirects) && c.max_redirects >= 0 && c.max_redirects <= 5)) e.push(`${at}: max_redirects must be a whole number from 0 to 5`); break;
         case 'ci':
           if (typeof c.workflow !== 'string' || !/^[\w.-]+\.ya?ml$/.test(c.workflow)) e.push(`${at}: workflow must be a workflow file name, for example ci.yml`);
           ['window_runs', 'max_failures'].forEach(num); break;
