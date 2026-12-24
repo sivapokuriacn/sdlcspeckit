@@ -517,3 +517,8 @@ test('http probe: follows same-origin redirects (default 3), never off-origin, a
     r = await run({ name: 's', path: '/loop' }, ctx); assert.equal(st(r).value, 302); assert.ok(!st(r).ok, 'a loop stops at the limit');
   } finally { srv.close(); }
 });
+
+test('generated monitor workflow runs the checks with --strict, so a tripped check turns the run red (the issue is still written first, the artifact still uploaded)', () => {
+  const w = readFileSync(join(import.meta.dirname, '../speckit/org/monitor/adapters/github-actions/workflow.mjs'), 'utf8');
+  assert.match(w, /run\.mjs run --env "\$\{\{ matrix\.env \}\}" --out monitor-out --strict/); assert.match(w, /if: always\(\)/);
+});

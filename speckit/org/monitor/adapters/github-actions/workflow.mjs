@@ -50,7 +50,7 @@ export function workflow(config) {
     '          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}', '          AGENT_ENABLED: ${{ vars.AGENT_ENABLED }}',
     "          MONITOR_VERIFY_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}",
     ...secrets.map((s) => `          ${s}: \${{ secrets.${s} }}`),
-    '        run: node .specify/extensions/monitor/run.mjs run --env "${{ matrix.env }}" --out monitor-out',
+    '        run: node .specify/extensions/monitor/run.mjs run --env "${{ matrix.env }}" --out monitor-out --strict',
     '      - name: Keep the audit log and observations', `        ${sel.replace('if: ', 'if: always() && (')})`, `        uses: ${PIN.upload}`, '        with:', '          name: monitor-${{ matrix.env }}-${{ github.run_id }}', '          path: monitor-out', '          retention-days: 14', '          if-no-files-found: ignore', '',
     '  heartbeat:', `    if: github.event.schedule == ${sq(hb)}`, '    runs-on: ubuntu-latest', '    timeout-minutes: 5', '    permissions:', '      contents: read', '      issues: write', '      actions: read',
     '    steps:', `      - uses: ${PIN.checkout}`, '        with:', '          persist-credentials: false', `      - uses: ${PIN.node}`, '        with:', "          node-version: '20'",
