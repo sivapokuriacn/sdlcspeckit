@@ -13,6 +13,7 @@ The app is watched by a shared monitor that reads `.specify/monitor.yml`. You **
 
 1. If `.specify/monitor.yml` does not exist, write `specs/<feature>/monitor-proposals.yml` with the single line `# No monitor configured.` and finish.
 2. Read `.specify/monitor.yml` (what is already checked), `spec.md`, `plan.md`, the OpenAPI contract if any (`specs/<feature>/contracts/`), `.specify/memory/integrations.md` and `.specify/extensions/monitor/lib/config.mjs` (the allowed keys of each probe: `http`, `ci`, `kafka`, `mq`, `db`).
+   Use the address that answers with the expected status itself: the `http` probe does NOT follow redirects, so a path that redirects (for example Spring's `/swagger-ui.html`, which answers 302 and lands on `/swagger-ui/index.html`) would trip forever. If the spec names a redirecting path, check the final one, or set `expect_status` to the redirect's own status.
 3. Write `specs/<feature>/monitor-proposals.yml`: a `checks:` list in the same format as `monitor.yml`, only for what this feature adds that is not already checked: an `http` check for each new endpoint worth watching (a path, expected status, a latency limit), a `kafka` or `mq` check for each new messaging integration (group, topics, lag and DLQ limits), a `db` check for named read-only count queries. Give each check a `severity` and a short `description`. Use thresholds from the spec's non-functional requirements; if it states none, choose conservative ones and say so in the `description`. Example:
 
 ```yaml
