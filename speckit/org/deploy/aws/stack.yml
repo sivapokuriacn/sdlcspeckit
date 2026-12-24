@@ -16,6 +16,10 @@ Parameters:
     Type: String
     Description: owner/name of the GitHub repository allowed to deploy
     AllowedPattern: '[A-Za-z0-9._-]+/[A-Za-z0-9._-]+'
+  GitHubSubjectPrefix:
+    Type: String
+    Default: ''
+    Description: 'The start of the GitHub OIDC subject, for example repo:owner@123/name@456 (newer repositories use an immutable subject with numeric IDs). Empty means repo:owner/name.'
   VpcId:
     Type: AWS::EC2::VPC::Id
   SubnetIds:
@@ -59,6 +63,7 @@ Parameters:
 Conditions:
   CreateRepo: !Equals [!Ref CreateRepository, 'true']
   CreateProvider: !Equals [!Ref OidcProviderArn, '']
+  HasSubjectPrefix: !Not [!Equals [!Ref GitHubSubjectPrefix, '']]
   HasCertificate: !Not [!Equals [!Ref CertificateArn, '']]
   HasBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
 Resources:
@@ -95,7 +100,7 @@ Resources:
             Condition:
               StringEquals:
                 'token.actions.githubusercontent.com:aud': sts.amazonaws.com
-                'token.actions.githubusercontent.com:sub': !Sub 'repo:${GitHubRepository}:environment:${EnvironmentName}'
+                'token.actions.githubusercontent.com:sub': !If [HasSubjectPrefix, !Sub '${GitHubSubjectPrefix}:environment:${EnvironmentName}', !Sub 'repo:${GitHubRepository}:environment:${EnvironmentName}']
       Policies:
         - PolicyName: deploy
           PolicyDocument:

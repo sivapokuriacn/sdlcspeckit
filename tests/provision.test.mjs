@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { provision, printOutputs, repoFromRemote, slug } from '../speckit/extension/provision-aws.mjs';
+import { provision, printOutputs, repoFromRemote, slug, resolveSubjectPrefix } from '../speckit/extension/provision-aws.mjs';
 import { generate } from '../speckit/org/deploy/generate.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TEMPLATE = readFileSync(join(ROOT, 'speckit/org/deploy/aws/stack.yml'), 'utf8');
+const STACK_T = readFileSync(join(ROOT, 'speckit/org/deploy/aws/stack.yml'), 'utf8');
 const BOOT = readFileSync(join(ROOT, 'speckit/org/deploy/aws/bootstrap.yml'), 'utf8');
 const proj = () => { const d = mkdtempSync(join(tmpdir(), 'prov-')); mkdirSync(join(d, 'deploy/aws'), { recursive: true }); writeFileSync(join(d, 'deploy/aws/stack.yml'), TEMPLATE); writeFileSync(join(d, 'deploy/aws/bootstrap.yml'), BOOT); return d; };
 const OUTS = [['AwsRoleArn', 'arn:aws:iam::111122223333:role/demo-dev-github-deploy'], ['AwsRegion', 'us-east-1'], ['EcrRepository', 'demo'], ['EcsCluster', 'demo-dev'], ['EcsService', 'demo'], ['AppUrl', 'http://demo-1.elb.amazonaws.com']].map(([OutputKey, OutputValue]) => ({ OutputKey, OutputValue }));
@@ -26,7 +27,7 @@ function fakeAws(s = {}) {
     if (j.startsWith('cloudformation deploy')) return ok('Successfully created/updated stack - demo-dev'); return no(`unexpected ${j}`); };
   return { fn, calls };
 }
-const run = async (o, s) => { const out = []; const f = fakeAws(s); const code = await provision({ root: o.root, env: 'dev', repo: 'acme/demo', app: 'demo', region: 'us-east-1', aws: f.fn, log: (m) => out.push(m), err: (m) => out.push(m), ...o }); return { code, text: out.join('\n'), calls: f.calls, deploy: f.calls.find((c) => c[1] === 'deploy') }; };
+const run = async (o, s) => { const out = []; const f = fakeAws(s); const code = await provision({ root: o.root, env: 'dev', repo: 'acme/demo', app: 'demo', region: 'us-east-1', aws: f.fn, fetchJson: async () => { throw new Error('404'); }, log: (m) => out.push(m), err: (m) => out.push(m), ...o }); return { code, text: out.join('\n'), calls: f.calls, deploy: f.calls.find((c) => c[1] === 'deploy') }; };
 
 test('provision: an existing stack is skipped (no deploy call) and its values are printed', async () => {
   const r = await run({ root: proj(), yes: true }, { stack: { StackStatus: 'CREATE_COMPLETE', Outputs: OUTS, Parameters: [] } });
@@ -53,7 +54,7 @@ test('provision: --update keeps the stack\'s own CreateRepository value; sign-in
   const o = await run({ root: proj(), yes: true }, { signedOut: true }); assert.equal(o.code, 2); assert.match(o.text, /Not signed in/); assert.ok(!o.text.includes('AKIAABCDEFGHIJKLMNOP'));
   assert.equal((await run({ root: mkdtempSync(join(tmpdir(), 'x-')), yes: true }, {})).code, 2);
 });
-test('helpers', () => { assert.equal(repoFromRemote('git@github.com:acme/app.git'), 'acme/app'); assert.equal(slug('My App_1'), 'my-app-1'); const o = []; printOutputs([], { env: 'dev', repo: 'a/b', log: (m) => o.push(m) }); assert.match(o[0], /no outputs/); });
+test('helpers', () => { assert.equal(repoFromRemote('git@github.com:acme/app.git'), 'acme/app'); assert.equal(repoFromRemote('https://github.com/acme/app.git\n'), 'acme/app', 'git prints a trailing newline'); assert.equal(slug('My App_1'), 'my-app-1'); const o = []; printOutputs([], { env: 'dev', repo: 'a/b', log: (m) => o.push(m) }); assert.match(o[0], /no outputs/); });
 
 test('template: the role trusts only this repository and environment, the service starts at 0, outputs match what the script prints', () => {
   assert.match(TEMPLATE, /token\.actions\.githubusercontent\.com:sub.*repo:\$\{GitHubRepository\}:environment:\$\{EnvironmentName\}/); assert.match(TEMPLATE, /DesiredCount: 0/);
@@ -109,4 +110,17 @@ test('review fixes: service-linked roles, no self-edit of the provisioner, and t
   const d = mkdtempSync(join(tmpdir(), 'wf-')); writeFileSync(join(d, 'build.gradle'), ''); generate(d, { clouds: ['aws'], packaging: 'jar' });
   const wf = readFileSync(join(d, '.github/workflows/deploy.yml'), 'utf8');
   assert.equal(wf.split("vars.AWS_PROVISION_ROLE_ARN != ''").length - 1, 4); assert.match(wf, /No AWS role to use/);
+});
+
+test('GitHub immutable OIDC subject: the prefix is read from the repository setting, passed to the stack, and the older form is the fallback', async () => {
+  const imm = { use_default: true, use_immutable_subject: true, sub_claim_prefix: 'repo:acme@42/demo@7' };
+  assert.deepEqual(await resolveSubjectPrefix('acme/demo', { fetchJson: async () => imm }), { prefix: 'repo:acme@42/demo@7', known: true });
+  assert.equal((await resolveSubjectPrefix('acme/demo', { fetchJson: async () => ({ use_default: true, use_immutable_subject: false }) })).prefix, '');
+  assert.equal((await resolveSubjectPrefix('acme/demo', { fetchJson: async () => { throw new Error('404'); } })).known, false);
+  assert.equal((await resolveSubjectPrefix('acme/demo', { fetchJson: async () => ({ use_immutable_subject: true, sub_claim_prefix: 'repo:a b' }) })).prefix, '', 'a malformed prefix is never trusted');
+  const r = await run({ root: proj(), yes: true, fetchJson: async () => imm }, {}); assert.equal(r.code, 0, r.text); assert.ok(r.deploy.join(' ').includes('GitHubSubjectPrefix=repo:acme@42/demo@7')); assert.match(r.text, /immutable form/);
+  const old = await run({ root: proj(), yes: true }, {}); assert.match(old.text, /Could not read acme\/demo's OIDC subject/); assert.ok(old.deploy.join(' ').includes('GitHubSubjectPrefix= ') || old.deploy.join(' ').endsWith('GitHubSubjectPrefix='));
+  const b = await run({ root: proj(), bootstrap: true, yes: true, fetchJson: async () => imm }, {}); assert.ok(b.deploy.join(' ').includes('GitHubSubjectPrefix=repo:acme@42/demo@7'));
+  const m = await run({ root: proj(), yes: true, subjectPrefix: 'repo:x@1/y@2' }, {}); assert.ok(m.deploy.join(' ').includes('GitHubSubjectPrefix=repo:x@1/y@2'), '--subject-prefix wins');
+  assert.match(STACK_T, /HasSubjectPrefix[\s\S]*GitHubSubjectPrefix/); assert.match(BOOT, /\$\{GitHubSubjectPrefix\}:environment:\$\{LowerEnvironment\}/);
 });

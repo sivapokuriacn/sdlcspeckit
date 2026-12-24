@@ -14,6 +14,10 @@ Parameters:
   GitHubRepository:
     Type: String
     AllowedPattern: '[A-Za-z0-9._-]+/[A-Za-z0-9._-]+'
+  GitHubSubjectPrefix:
+    Type: String
+    Default: ''
+    Description: 'The start of the GitHub OIDC subject, for example repo:owner@123/name@456 (newer repositories use an immutable subject with numeric IDs). Empty means repo:owner/name.'
   LowerEnvironment:
     Type: String
     Default: dev
@@ -26,6 +30,7 @@ Parameters:
     Description: Existing GitHub OIDC provider of this account; empty creates it
 Conditions:
   CreateProvider: !Equals [!Ref OidcProviderArn, '']
+  HasSubjectPrefix: !Not [!Equals [!Ref GitHubSubjectPrefix, '']]
 Resources:
   GitHubProvider:
     Type: AWS::IAM::OIDCProvider
@@ -66,8 +71,8 @@ Resources:
               StringEquals:
                 'token.actions.githubusercontent.com:aud': sts.amazonaws.com
                 'token.actions.githubusercontent.com:sub':
-                  - !Sub 'repo:${GitHubRepository}:environment:${LowerEnvironment}'
-                  - !Sub 'repo:${GitHubRepository}:environment:${HigherEnvironment}'
+                  - !If [HasSubjectPrefix, !Sub '${GitHubSubjectPrefix}:environment:${LowerEnvironment}', !Sub 'repo:${GitHubRepository}:environment:${LowerEnvironment}']
+                  - !If [HasSubjectPrefix, !Sub '${GitHubSubjectPrefix}:environment:${HigherEnvironment}', !Sub 'repo:${GitHubRepository}:environment:${HigherEnvironment}']
       Policies:
         - PolicyName: provision
           PolicyDocument:
