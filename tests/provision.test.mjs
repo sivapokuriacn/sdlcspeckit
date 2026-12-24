@@ -124,3 +124,12 @@ test('GitHub immutable OIDC subject: the prefix is read from the repository sett
   const m = await run({ root: proj(), yes: true, subjectPrefix: 'repo:x@1/y@2' }, {}); assert.ok(m.deploy.join(' ').includes('GitHubSubjectPrefix=repo:x@1/y@2'), '--subject-prefix wins');
   assert.match(STACK_T, /HasSubjectPrefix[\s\S]*GitHubSubjectPrefix/); assert.match(BOOT, /\$\{GitHubSubjectPrefix\}:environment:\$\{LowerEnvironment\}/);
 });
+
+test('update never flips the stack-owned OIDC provider: the stack keeps its own OidcProviderArn and the provider is retained on deletion', async () => {
+  for (const tpl of [STACK_T, BOOT]) assert.match(tpl, /GitHubProvider:[\s\S]*?DeletionPolicy: Retain\s+UpdateReplacePolicy: Retain/);
+  // the stack created the provider itself (parameter empty); the provider now exists in the account: the update must still pass empty
+  const own = { StackStatus: 'CREATE_COMPLETE', Outputs: [], Parameters: [{ ParameterKey: 'OidcProviderArn', ParameterValue: '' }, { ParameterKey: 'CreateRepository', ParameterValue: 'true' }] };
+  const r = await run({ root: proj(), yes: true, update: true, subjectPrefix: '' }, { stack: own, oidc: true }); assert.equal(r.code, 0, r.text); assert.match(r.deploy.join(' '), /OidcProviderArn=(\s|$)/);
+  const ext = { ...own, Parameters: [{ ParameterKey: 'OidcProviderArn', ParameterValue: 'arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com' }, { ParameterKey: 'CreateRepository', ParameterValue: 'true' }] };
+  const e = await run({ root: proj(), yes: true, update: true, subjectPrefix: '' }, { stack: ext }); assert.ok(e.deploy.join(' ').includes('OidcProviderArn=arn:aws:iam::111122223333:oidc-provider'));
+});

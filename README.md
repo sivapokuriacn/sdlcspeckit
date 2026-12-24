@@ -224,7 +224,7 @@ It creates the stack `<app>-bootstrap`: the GitHub OIDC provider (if the account
 
 **GitHub's OIDC subject.** Newer repositories (and any that opted in) put numeric owner and repository IDs in the token's subject, for example `repo:owner@123/name@456:environment:dev`, instead of `repo:owner/name:environment:dev`. The role's trust rule must match exactly, so `provision-aws.mjs` reads the repository's own setting (`GET /repos/<repo>/actions/oidc/customization/sub`; no token for a public repository, `GITHUB_TOKEN` with admin read for a private one) and passes it as `GitHubSubjectPrefix`. If it cannot read it, it trusts the older form and says so; the sign-in then fails with "Not authorized to perform sts:AssumeRoleWithWebIdentity", and the fix is `provision-aws.mjs --env <env> --update --subject-prefix repo:<owner>@<id>/<name>@<id>` (the exact prefix is in that API response). An existing stack is skipped unless `--update` is given, so a role made with the wrong form needs `--update`.
 
-You can still run the same script by hand: `provision-aws.mjs --env dev` asks before creating, `--dry-run` only prints, `--update` applies template changes. The ECR repository and the OIDC provider are kept (never deleted) if you delete a stack.
+You can still run the same script by hand: `provision-aws.mjs --env dev` asks before creating, `--dry-run` only prints, `--update` applies template changes. The ECR repository and the OIDC provider are kept (DeletionPolicy Retain) if you delete a stack, and an update keeps the stack's own provider setting.
 
 ## Pulling a newer framework into an existing project
 

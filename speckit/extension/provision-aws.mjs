@@ -31,6 +31,8 @@ export async function resolveSubjectPrefix(repo, { fetchJson = defaultFetchJson,
   } catch { return { prefix: '', known: false }; }
 }
 const defaultFetchJson = async (url, token) => { const r = await fetch(url, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'sdlc-framework', ...(token ? { Authorization: `Bearer ${token}` } : {}) } }); if (!r.ok) throw new Error(String(r.status)); return r.json(); };
+// On an update keep the stack's own OidcProviderArn: an empty value means THIS stack created the provider, and re-detecting it would flip the condition and delete it.
+const oidcParam = (existing, detected) => { const p = existing && (existing.Parameters || []).find((x) => x.ParameterKey === 'OidcProviderArn'); return p ? p.ParameterValue : detected; };
 const defaultAws = (args) => { const r = spawnSync('aws', args, { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 }); return { status: r.error ? 127 : r.status, stdout: r.stdout || '', stderr: r.error ? 'the aws CLI was not found' : r.stderr || '' }; };
 
 export async function provision({ root, env, region, repo, app, update = false, yes = false, dryRun = false, vpcId, subnetIds, certificate = '', ecrRepository, aws = defaultAws, log = console.log, err = console.error, confirm, githubOutput, bootstrap = false, lower = 'dev', higher = 'production', subjectPrefix, fetchJson }) {
@@ -57,7 +59,7 @@ export async function provision({ root, env, region, repo, app, update = false, 
   const op = A(['iam', 'list-open-id-connect-providers', '--query', 'OpenIDConnectProviderList[].Arn', '--output', 'text'], true);
   const oidc = op.stdout.split(/\s+/).find((a) => a.endsWith('oidc-provider/token.actions.githubusercontent.com')) || '';
   if (bootstrap) {
-    const bp = { AppName: app, GitHubRepository: repo, LowerEnvironment: lower, HigherEnvironment: higher, OidcProviderArn: oidc, GitHubSubjectPrefix: subjectPrefix };
+    const bp = { AppName: app, GitHubRepository: repo, LowerEnvironment: lower, HigherEnvironment: higher, OidcProviderArn: oidcParam(existing, oidc), GitHubSubjectPrefix: subjectPrefix };
     const bargs = ['cloudformation', 'deploy', '--stack-name', stack, '--template-file', template, '--capabilities', 'CAPABILITY_NAMED_IAM', '--no-fail-on-empty-changeset', '--tags', 'managed-by=sdlc-framework', `app=${app}`, '--parameter-overrides', ...Object.entries(bp).map(([k, v]) => `${k}=${v}`)];
     log(`Plan: ${existing ? 'UPDATE' : 'CREATE'} the one-time bootstrap stack ${stack}: ${oidc ? 'the existing GitHub OIDC provider is reused' : 'a GitHub OIDC provider'}, a permissions boundary policy ${app}-boundary, and the role ${app}-provisioner that only ${repo} (environments ${lower} and ${higher}) can assume, limited to stacks named ${app}-* and the resources of deploy/aws/stack.yml.`);
     if (dryRun) { log(`Dry run. Would run: aws ${bargs.join(' ')} --region ${region}`); return 0; }
@@ -74,7 +76,7 @@ export async function provision({ root, env, region, repo, app, update = false, 
   if (existing) createRepo = (existing.Parameters || []).find((p) => p.ParameterKey === 'CreateRepository')?.ParameterValue || 'true';
   else if (A(['ecr', 'describe-repositories', '--repository-names', ecrRepository], true).status === 0) createRepo = 'false';
   const bnd = `arn:aws:iam::${account}:policy/${app}-boundary`; const boundary = A(['iam', 'get-policy', '--policy-arn', bnd], true).status === 0 ? bnd : '';
-  const params = { AppName: app, EnvironmentName: env, GitHubRepository: repo, VpcId: vpcId, SubnetIds: subnetIds, EcrRepositoryName: ecrRepository, CreateRepository: createRepo, OidcProviderArn: oidc, CertificateArn: certificate, PermissionsBoundaryArn: boundary, GitHubSubjectPrefix: subjectPrefix };
+  const params = { AppName: app, EnvironmentName: env, GitHubRepository: repo, VpcId: vpcId, SubnetIds: subnetIds, EcrRepositoryName: ecrRepository, CreateRepository: createRepo, OidcProviderArn: oidcParam(existing, oidc), CertificateArn: certificate, PermissionsBoundaryArn: boundary, GitHubSubjectPrefix: subjectPrefix };
   const args = ['cloudformation', 'deploy', '--stack-name', stack, '--template-file', template, '--capabilities', 'CAPABILITY_NAMED_IAM', '--no-fail-on-empty-changeset', '--tags', 'managed-by=sdlc-framework', `app=${app}`, `environment=${env}`, '--parameter-overrides', ...Object.entries(params).map(([k, v]) => `${k}=${v}`)];
   log(`Plan: ${existing ? 'UPDATE' : 'CREATE'} stack ${stack}: ${createRepo === 'true' ? `ECR repository ${ecrRepository}, ` : `(reusing ECR repository ${ecrRepository}), `}ECS cluster and Fargate service (0 tasks until the first deploy), load balancer in VPC ${vpcId}, ${oidc ? 'the existing GitHub OIDC provider' : 'a new GitHub OIDC provider'}, and an IAM role trusted only for ${repo} environment ${env}.`);
   if (dryRun) { log(`Dry run. Would run: aws ${args.join(' ')} --region ${region}`); return 0; }
