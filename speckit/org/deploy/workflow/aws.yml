@@ -70,7 +70,13 @@
         id: previous
         run: |
           set -eu
-          prev=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" --query 'services[0].taskDefinition' --output text)
+          svc=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" --query 'services[0].[status,taskDefinition]' --output text)
+          set -- $svc
+          status="${1:-None}"; prev="${2:-None}"
+          if [ "$status" != ACTIVE ] || [ "$prev" = None ]; then
+            echo "The ECS service '$ECS_SERVICE' in cluster '$ECS_CLUSTER' is not usable (status: $status). Nothing was changed. Check that it exists (ECS console) and that the variables ECS_CLUSTER and ECS_SERVICE match; if it was deleted, create it again with: node .specify/extensions/sdlc/provision-aws.mjs --env @@ENV@@ --update" >&2
+            exit 1
+          fi
           echo "task_definition=$prev" >> "$GITHUB_OUTPUT"
       - name: Deploy
         id: deploy

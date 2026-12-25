@@ -133,3 +133,9 @@ test('update never flips the stack-owned OIDC provider: the stack keeps its own 
   const ext = { ...own, Parameters: [{ ParameterKey: 'OidcProviderArn', ParameterValue: 'arn:aws:iam::111122223333:oidc-provider/token.actions.githubusercontent.com' }, { ParameterKey: 'CreateRepository', ParameterValue: 'true' }] };
   const e = await run({ root: proj(), yes: true, update: true, subjectPrefix: '' }, { stack: ext }); assert.ok(e.deploy.join(' ').includes('OidcProviderArn=arn:aws:iam::111122223333:oidc-provider'));
 });
+test('deploy step: a missing or inactive ECS service stops early with a clear message instead of describing the task definition "None"', () => {
+  const d = mkdtempSync(join(tmpdir(), 'wf-')); writeFileSync(join(d, 'build.gradle'), ''); generate(d, { clouds: ['aws'], packaging: 'jar' });
+  const wf = readFileSync(join(d, '.github/workflows/deploy.yml'), 'utf8');
+  assert.equal(wf.split("services[0].[status,taskDefinition]").length - 1, 2); assert.equal(wf.split('is not usable (status:').length - 1, 2);
+  assert.ok(wf.indexOf('is not usable') < wf.indexOf('aws ecs describe-task-definition'), 'checked before the task definition is read');
+});
